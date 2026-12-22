@@ -1,6 +1,6 @@
 // Background polling for new issues of the active connection: Orca notifications, status bar, notify.check (ADR 0009).
-import { readFileSync } from 'node:fs';
 import { createI18n, pickLocale } from '../panel/i18n.js';
+import { readCatalogs } from './catalogs.mjs';
 import { SentryError } from './errors.mjs';
 import { DEFAULT_QUERY, LIST_REQUEST_TIMEOUT_MS, MAX_GROUP_IDS, toIssue } from './issues.mjs';
 import { diffNew, diffRegressed, FIRST_DELAY_MS, MAX_NOTIFY, POLL_MS } from './poller.mjs';
@@ -40,11 +40,6 @@ const cutAtWord = (text, max) => {
   return `${(space > max / 2 ? part.slice(0, space) : part).trimEnd()}…`;
 };
 
-const readCatalogs = () => ({
-  en: JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')),
-  ru: JSON.parse(readFileSync(new URL('../locales/ru.json', import.meta.url), 'utf8')),
-});
-
 export function createNotifier(orca, connections, options = {}) {
   const env = Number(process.env.ORCA_SENTRY_POLL_MS);
   const override = Number.isFinite(env) && env > 0 ? env : null;
@@ -55,6 +50,7 @@ export function createNotifier(orca, connections, options = {}) {
   let catalogs = null;
   let i18n = null;
   let locale = 'en';
+  let panelLocaleReceived = false;
   let busy = false;
   let stopped = true;
   let firstTimer = null;
@@ -86,6 +82,9 @@ export function createNotifier(orca, connections, options = {}) {
     }
     return clean(String(e?.message ?? e).replace(/^\[\w+\]\s*/, ''), 120);
   };
+  // Keep just the code for a known error so the status bar can translate it again after a language change.
+  const statusError = (e) =>
+    e?.errorCode && tr().exists(`error.${e.errorCode}`) ? { errorCode: e.errorCode } : errorText(e);
 
   function statusParams() {
     const { t, fmtDate } = tr();
@@ -94,7 +93,11 @@ export function createNotifier(orca, connections, options = {}) {
     if (last.pausedUntil > now()) {
       tooltip = t('notify.tooltipPaused', { connection: name, time: fmtDate(last.pausedUntil) });
     } else if (last.error) {
-      tooltip = t('notify.tooltipError', { connection: name, time: fmtDate(last.checkedAt), error: last.error });
+      tooltip = t('notify.tooltipError', {
+        connection: name,
+        time: fmtDate(last.checkedAt),
+        error: errorText(last.error),
+      });
     } else if (last.checkedAt) {
       tooltip = t('notify.tooltipChecked', { connection: name, time: fmtDate(last.checkedAt) });
     }
@@ -223,7 +226,7 @@ export function createNotifier(orca, connections, options = {}) {
         });
         throw e;
       }
-      last.error = errorText(e);
+      last.error = statusError(e);
       last.checkedAt = now();
       throw e;
     }
@@ -261,7 +264,7 @@ export function createNotifier(orca, connections, options = {}) {
       return { fresh: fresh.length, checkedAt: t };
     } catch (e) {
       last.checkedAt = now();
-      last.error = errorText(e);
+      last.error = statusError(e);
       pauseOn429(e);
       throw e;
     }
@@ -300,7 +303,7 @@ export function createNotifier(orca, connections, options = {}) {
   async function loadSavedLocale() {
     try {
       const saved = await orca.storage.get(LOCALE_KEY);
-      if (!stopped && typeof saved === 'string' && pickLocale(saved) !== locale) {
+      if (!stopped && !panelLocaleReceived && typeof saved === 'string' && pickLocale(saved) !== locale) {
         setLocale(saved);
         updateStatus();
       }
@@ -342,7 +345,8 @@ export function createNotifier(orca, connections, options = {}) {
 
   async function setPanelLocale({ locale: value } = {}) {
     const next = pickLocale(value);
-    if (next !== locale || !i18n) {
+    if (next !== locale || !panelLocaleReceived) {
+      panelLocaleReceived = true;
       setLocale(next);
       try {
         await orca.storage.set(LOCALE_KEY, next);

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createI18n, pickLocale } from '../panel/i18n.js';
-import { KIT, MODULES } from '../tools/build.mjs';
+import { KIT, MODULES, readCatalogs } from '../tools/build.mjs';
 import { ERROR_CODES } from '../worker/protocol.mjs';
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-const catalogs = { en: JSON.parse(read('locales/en.json')), ru: JSON.parse(read('locales/ru.json')) };
+const catalogs = readCatalogs();
 
 function flat(tree, prefix = '', out = new Map()) {
   for (const [k, v] of Object.entries(tree)) {
@@ -18,21 +18,41 @@ function flat(tree, prefix = '', out = new Map()) {
   }
   return out;
 }
+const maps = Object.entries(catalogs).map(([name, tree]) => [name, flat(tree)]);
 const en = flat(catalogs.en);
-const ru = flat(catalogs.ru);
 const PLURAL = /^(.+)_(zero|one|two|few|many|other)$/;
 const base = (key) => PLURAL.exec(key)?.[1] ?? key;
-const placeholders = (text) => [...text.matchAll(/\{\{\s*(\w+)/g)].map((m) => m[1]);
+const placeholders = (text) => [...text.matchAll(/\{\{[^}]+\}\}/g)].map((m) => m[0]).sort();
 
-test('pickLocale: ru/en from BCP-47, anything else and empty -> en', () => {
+test('pickLocale: supported BCP-47 tags, unknown or empty -> en', () => {
   assert.equal(pickLocale('ru-RU'), 'ru');
   assert.equal(pickLocale('ru'), 'ru');
   assert.equal(pickLocale('RU_ru'), 'ru');
   assert.equal(pickLocale('en-GB'), 'en');
   assert.equal(pickLocale('de'), 'en');
+  assert.equal(pickLocale('invalid tag'), 'en');
   assert.equal(pickLocale(undefined), 'en');
   assert.equal(pickLocale(null), 'en');
   assert.equal(pickLocale(''), 'en');
+});
+
+test('pickLocale: Orca Chinese locales, region aliases and explicit scripts', () => {
+  for (const tag of ['zh', 'zh-CN', 'zh_SG', 'zh-Hans', 'ZH_hans_TW', 'zh-Hans-CN']) {
+    assert.equal(pickLocale(tag), 'zh', tag);
+  }
+  for (const tag of ['zh-Hant', 'zh-TW', 'zh_HK', 'zh-MO', 'ZH_hant_CN']) {
+    assert.equal(pickLocale(tag), 'zh-Hant', tag);
+  }
+});
+
+test('Chinese uses only the other plural form and formats counts and relative time in the panel language', () => {
+  const zh = createI18n('zh-CN', catalogs);
+  const hant = createI18n('zh-Hant', catalogs);
+  assert.equal(zh.t('issues.eventsIn24h', { count: 1 }), '24 小时内发生 1 次事件');
+  assert.equal(hant.t('issues.eventsIn24h', { count: 1234 }), '24 小時內發生 1,234 次事件');
+  assert.equal(zh.t('notify.checkDone', { count: 0 }), '发现 0 个新问题');
+  assert.equal(zh.fmtRelative(0, 1000), '刚刚');
+  assert.match(hant.fmtRelative(0, 300000), /^5\s*分鐘前$/);
 });
 
 test('t: placeholders {{name}}, {{count, number}}, an unknown parameter stays as is', () => {
@@ -89,39 +109,39 @@ test('Intl formatting with the chosen language: numbers, dates, relative time', 
   assert.equal(ruI.fmtDate('мусор'), '');
 });
 
-test('catalogs: identical key sets in en and ru, accounting for plural forms', () => {
-  assert.deepEqual([...new Set([...en.keys()].map(base))].sort(), [...new Set([...ru.keys()].map(base))].sort());
-  const forms = (map, b) =>
-    [...map.keys()]
-      .filter((k) => base(k) === b && PLURAL.test(k))
-      .map((k) => PLURAL.exec(k)[2])
-      .sort();
-  for (const b of new Set([...en.keys()].map(base))) {
-    const enForms = forms(en, b);
-    if (enForms.length > 0) {
-      assert.deepEqual(enForms, ['one', 'other'], `en ${b}: _one/_other`);
-      assert.deepEqual(forms(ru, b), ['few', 'many', 'one', 'other'], `ru ${b}: _one/_few/_many/_other`);
-    } else {
-      assert.ok(ru.has(b) && en.has(b), `${b}: present in both catalogs`);
+test('catalogs: all English keys have the correct plural forms for each language', () => {
+  for (const [name, map] of maps) {
+    const forms = new Intl.PluralRules(name).resolvedOptions().pluralCategories;
+    const expected = new Set();
+    for (const key of en.keys()) {
+      if (PLURAL.test(key)) {
+        for (const form of forms) {
+          expected.add(`${base(key)}_${form}`);
+        }
+      } else {
+        expected.add(key);
+      }
+    }
+    assert.deepEqual([...map.keys()].sort(), [...expected].sort(), name);
+  }
+});
+
+test('catalogs: every translation preserves placeholders and their formats', () => {
+  for (const [name, map] of maps) {
+    for (const [key, text] of map) {
+      const reference = en.get(key) ?? en.get(`${base(key)}_other`);
+      assert.equal(typeof text, 'string', `${name} ${key}`);
+      assert.ok(text.trim(), `${name} ${key} is empty`);
+      assert.deepEqual(placeholders(text), placeholders(reference), `${name} ${key}`);
     }
   }
 });
 
-test('catalogs: an en/ru pair of one key has identical sets of {{placeholders}}', () => {
-  const ph = (map, b) =>
-    [...new Set([...map.entries()].filter(([k]) => base(k) === b).flatMap(([, v]) => placeholders(v)))].sort();
-  for (const b of new Set([...en.keys()].map(base))) {
-    assert.deepEqual(ph(ru, b), ph(en, b), `placeholders ${b}`);
-  }
-  for (const [k, v] of [...en, ...ru]) {
-    assert.equal(typeof v, 'string', `${k}: the value is a string`);
-  }
-});
-
-test('catalogs: every worker error code has error.<code> in both languages', () => {
-  for (const code of ERROR_CODES) {
-    assert.ok(en.has(`error.${code}`), `en error.${code}`);
-    assert.ok(ru.has(`error.${code}`), `ru error.${code}`);
+test('catalogs: every worker error code has error.<code> in all languages', () => {
+  for (const [name, map] of maps) {
+    for (const code of ERROR_CODES) {
+      assert.ok(map.has(`error.${code}`), `${name} error.${code}`);
+    }
   }
   for (const k of en.keys()) {
     if (k.startsWith('error.')) {
@@ -175,38 +195,18 @@ test('catalogs: every key is referenced in the code (literal or a dynamic family
       literals.add(m[2]);
     }
   }
-  const dead = [...en.keys(), ...ru.keys()].filter(
-    (k) => !literals.has(k) && !literals.has(base(k)) && !DYNAMIC_PREFIXES.some((p) => k.startsWith(p)),
-  );
+  const dead = maps
+    .flatMap(([, map]) => [...map.keys()])
+    .filter((k) => !literals.has(k) && !literals.has(base(k)) && !DYNAMIC_PREFIXES.some((p) => k.startsWith(p)));
   assert.deepEqual([...new Set(dead)], [], 'keys with no reference in the code (delete them or add a reference)');
 });
 
 test('catalogs: no word mixes Latin and Cyrillic letters', () => {
   const mixed = /(?=\p{L}*\p{Script=Latin})(?=\p{L}*\p{Script=Cyrillic})\p{L}+/gu;
-  for (const [name, map] of [
-    ['en', en],
-    ['ru', ru],
-  ]) {
+  for (const [name, map] of maps) {
     for (const [k, v] of map) {
       const text = v.replace(/\{\{[^}]*\}\}/g, ' ');
       assert.deepEqual(text.match(mixed) ?? [], [], `${name} ${k}: Latin and Cyrillic in one word`);
-    }
-  }
-});
-
-test('catalogs: plural forms are complete per locale (ru one/few/many/other, en one/other)', () => {
-  for (const [name, map, want] of [
-    ['en', en, ['one', 'other']],
-    ['ru', ru, ['few', 'many', 'one', 'other']],
-  ]) {
-    const groups = new Map();
-    for (const k of map.keys()) {
-      if (PLURAL.test(k)) {
-        groups.set(base(k), [...(groups.get(base(k)) ?? []), PLURAL.exec(k)[2]]);
-      }
-    }
-    for (const [b, forms] of groups) {
-      assert.deepEqual(forms.sort(), want, `${name} ${b}: plural forms`);
     }
   }
 });

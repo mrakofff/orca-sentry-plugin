@@ -20,7 +20,7 @@ import { MergeBar } from './merge-bar.js';
 import { NotifyBar } from './notify-bar.js';
 import { Notice, issuesMessage } from './notice.js';
 
-const PERIODS = [
+const periodOptions = () => [
   ['1h', t('periods.h1')],
   ['24h', t('periods.h24')],
   ['7d', t('periods.d7')],
@@ -29,7 +29,7 @@ const PERIODS = [
   ['90d', t('periods.d90')],
 ];
 
-const SORTS = [
+const sortOptions = () => [
   ['date', t('sorts.date')],
   ['new', t('sorts.new')],
   ['freq', t('sorts.freq')],
@@ -198,8 +198,8 @@ export class IssueList extends Component {
           { class: 'filters' },
           select('project', projectOptions([], f.project), t('issues.project')),
           select('environment', environmentOptions([], f.environment), t('issues.environment')),
-          select('statsPeriod', PERIODS, t('issues.period')),
-          select('sort', SORTS, t('issues.sort')),
+          select('statsPeriod', periodOptions(), t('issues.period')),
+          select('sort', sortOptions(), t('issues.sort')),
           this.linkedChip,
         ),
         h('div', { class: 'slot-root notify-slot' }),

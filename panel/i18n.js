@@ -1,19 +1,28 @@
-// Panel translations: an i18next subset without npm (ADR 0007). Catalogs are locales/{en,ru}.json; tools/build.mjs
+// Panel translations: an i18next subset without npm (ADR 0007). Catalogs are locales/*.json; tools/build.mjs
 // substitutes them into the placeholder below and inserts this file before app.js (`export` is stripped there).
 // In Node (tests/i18n.test.mjs) the module is imported as is: createI18n(locale, catalogs), no window.
 
 const FALLBACK = 'en';
-const SUPPORTED = ['en', 'ru'];
+export const SUPPORTED = ['en', 'ru', 'zh', 'zh-Hant'];
 
 // Substituted by tools/build.mjs from locales/*.json: do not edit by hand.
 const I18N_CATALOGS = /*@catalogs*/ {} /*@end*/;
 
-/** BCP-47 from the Orca setting -> supported language ('ru' | 'en'); unknown/empty -> 'en'. */
+/** Orca uses zh for Simplified Chinese and zh-Hant for Traditional. Explicit script takes priority over region. */
 export function pickLocale(tag) {
-  const lang = String(tag ?? '')
-    .toLowerCase()
-    .split(/[-_]/)[0];
-  return SUPPORTED.includes(lang) ? lang : FALLBACK;
+  try {
+    const locale = new Intl.Locale(
+      String(tag ?? '')
+        .trim()
+        .replaceAll('_', '-'),
+    );
+    if (locale.language === 'zh' && locale.maximize().script === 'Hant') {
+      return 'zh-Hant';
+    }
+    return SUPPORTED.includes(locale.language) ? locale.language : FALLBACK;
+  } catch {
+    return FALLBACK;
+  }
 }
 
 /** { a: { b: 'x' } } -> Map('a.b' -> 'x'): a key in code is a dotted path, plural forms are `key_one` etc. */
@@ -82,13 +91,20 @@ export function createI18n(locale, catalogs) {
     });
   }
 
-  const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' });
+  const dateFormats = new Map();
+  const defaultDate = { dateStyle: 'medium', timeStyle: 'short' };
   const relativeFormat = new Intl.RelativeTimeFormat(lang, { numeric: 'always', style: 'short' });
 
   /** ISO string | ms -> "Dec 17, 2026, 10:30"; invalid -> ''. */
-  function fmtDate(ts) {
+  function fmtDate(ts, options = defaultDate) {
     const d = new Date(ts);
-    return Number.isNaN(d.getTime()) ? '' : dateFormat.format(d);
+    if (Number.isNaN(d.getTime())) {
+      return '';
+    }
+    if (!dateFormats.has(options)) {
+      dateFormats.set(options, new Intl.DateTimeFormat(lang, options));
+    }
+    return dateFormats.get(options).format(d);
   }
 
   const UNITS = [
@@ -118,6 +134,22 @@ export function createI18n(locale, catalogs) {
   return { locale: lang, t, exists, fmtDate, fmtRelative, fmtNumber };
 }
 
-// The language comes from the Orca setting at frame load: there is no change event, the panel must be reloaded.
-export const LOCALE = pickLocale(globalThis.window?.orca?.locale);
-export const { t, exists: tExists, fmtDate, fmtRelative, fmtNumber } = createI18n(LOCALE, I18N_CATALOGS);
+export let LOCALE = pickLocale(globalThis.window?.orca?.locale);
+let panelI18n = createI18n(LOCALE, I18N_CATALOGS);
+
+// Keep references held by components valid if Orca supplies its UI language after the module has loaded.
+export const t = (...args) => panelI18n.t(...args);
+export const tExists = (...args) => panelI18n.exists(...args);
+export const fmtDate = (...args) => panelI18n.fmtDate(...args);
+export const fmtRelative = (...args) => panelI18n.fmtRelative(...args);
+export const fmtNumber = (...args) => panelI18n.fmtNumber(...args);
+
+export function setPanelLocale(tag) {
+  const next = pickLocale(tag);
+  if (next === LOCALE) {
+    return false;
+  }
+  LOCALE = next;
+  panelI18n = createI18n(next, I18N_CATALOGS);
+  return true;
+}

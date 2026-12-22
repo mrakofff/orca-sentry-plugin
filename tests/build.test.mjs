@@ -16,6 +16,7 @@ import {
   inlinePage,
   listCss,
   prepareAssets,
+  readCatalogs,
 } from '../tools/build.mjs';
 import { REQUESTS } from '../worker/protocol.mjs';
 
@@ -91,17 +92,14 @@ test('build: fails if the source lacks the expected tags or placeholder', () => 
   assert.throws(() => prepareAssets('', 'const R = {}'), /placeholder/);
 });
 
-test('build: i18n.js and both translation catalogs are inlined into every built page', () => {
-  const catalogs = JSON.parse(readFileSync(new URL('../locales/ru.json', import.meta.url), 'utf8'));
+test('build: i18n.js and all translation catalogs are inlined into every built page', () => {
+  const catalogs = readCatalogs();
   for (const [out, html] of Object.entries(build())) {
     assert.doesNotMatch(html, /src="i18n\.js"/, `${out}: no external i18n.js`);
     assert.match(html, /function pickLocale\(/, `${out}: i18n.js inside`);
     assert.doesNotMatch(html, /^export /m, `${out}: export stripped`);
-    assert.ok(
-      html.includes(`"connections": {\n      "title": ${JSON.stringify(catalogs.connections.title)}`),
-      `${out}: ru`,
-    );
-    assert.ok(html.includes('"connections": {\n      "title": "Connections"'), `${out}: en`);
+    const embedded = html.match(/\/\*@catalogs\*\/ ([\s\S]*?) \/\*@end\*\//);
+    assert.deepEqual(JSON.parse(embedded[1]), catalogs, out);
     assert.ok(html.indexOf('function pickLocale(') < html.indexOf('const REQ ='), `${out}: i18n.js before app.js`);
   }
 });

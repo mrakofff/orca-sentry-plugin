@@ -8,17 +8,16 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readCatalogs } from '../worker/catalogs.mjs';
 import { REQUESTS } from '../worker/protocol.mjs';
+
+export { SUPPORTED as LANGS } from '../panel/i18n.js';
+export { readCatalogs };
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const panel = path.join(root, 'panel');
 const read = (f) => readFileSync(path.join(panel, f), 'utf8');
 const readRoot = (f) => readFileSync(path.join(root, f), 'utf8');
-export const LANGS = ['en', 'ru'];
-
-/** locales/<lang>.json → { en: {…}, ru: {…} } (nested objects as in the files). */
-export const readCatalogs = () =>
-  Object.fromEntries(LANGS.map((l) => [l, JSON.parse(readFileSync(path.join(root, 'locales', `${l}.json`), 'utf8'))]));
 
 // Panel modules in concatenation order (ADR 0011): dependencies before dependents, the entry (app.js) last. Order matters
 // only for top-level code (const initializers); functions are visible across modules regardless of order.

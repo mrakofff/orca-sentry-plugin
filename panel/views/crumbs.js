@@ -1,15 +1,15 @@
-import { LOCALE, t, fmtDate } from '../i18n.js';
+import { t, fmtDate } from '../i18n.js';
 import { h, icon } from '../core/dom.js';
 import { crumbParts } from '../core/format.js';
 
 const CRUMB_LEVELS = ['fatal', 'error', 'warning', 'info', 'debug'];
 
-const crumbTimeFormat = new Intl.DateTimeFormat(LOCALE, {
+const CRUMB_TIME = {
   hour: '2-digit',
   minute: '2-digit',
   second: '2-digit',
   hour12: false,
-});
+};
 
 // timestamp is an ISO string; for old SDKs it is seconds as a number.
 const crumbDate = (ts) => new Date(typeof ts === 'number' ? ts * 1000 : ts);
@@ -67,7 +67,7 @@ export function crumbRow(b) {
   return h(
     'tr',
     { class: `crumb lvl-${level}` },
-    h('td', { class: 'c-time', title: valid ? fmtDate(d) : null }, valid ? crumbTimeFormat.format(d) : ''),
+    h('td', { class: 'c-time', title: valid ? fmtDate(d) : null }, valid ? fmtDate(d, CRUMB_TIME) : ''),
     h('td', { class: 'c-cat ellipsis', title: b.category || b.type }, b.category || b.type || ''),
     crumbMessage(b),
   );

@@ -235,6 +235,9 @@ test('notify: a Sentry error (500) goes to the tooltip, state is not broken, the
   try {
     await assert.rejects(() => t.notifier.check(), { status: 500 });
     assert.match(t.f.bar().tooltip, /check failed/);
+    await t.notifier.setLocale({ locale: 'zh' });
+    assert.match(t.f.bar().tooltip, /检查失败.*Sentry 服务器出错/);
+    await t.notifier.setLocale({ locale: 'en' });
     fail = false;
     assert.equal((await t.notifier.check()).fresh, 0);
     assert.match(t.f.bar().tooltip, /checked/);
@@ -296,6 +299,43 @@ test('notify: notification language comes from notify.locale (ru), is stored and
     assert.deepEqual(await t.notifier.setLocale({ locale: 'de' }), { locale: 'en' });
   } finally {
     await t.done();
+  }
+});
+
+test('notify: Chinese notifications and status bar follow the panel across script changes', async () => {
+  const t = await setup({ issues: range(1, 1) });
+  try {
+    await t.notifier.check();
+    await t.notifier.setLocale({ locale: 'zh-CN' });
+    t.state.issues = range(1, 2);
+    await t.notifier.check();
+    assert.equal(t.f.shown()[0].title, '新问题');
+    assert.equal(t.f.bar().text, 'Sentry · 1 个新问题');
+    await t.notifier.setLocale({ locale: 'zh-TW' });
+    assert.equal(await t.f.orca.storage.get('notify.locale'), 'zh-Hant');
+    assert.equal(t.f.bar().text, 'Sentry · 1 個新問題');
+    t.state.issues = range(1, 3);
+    await t.notifier.check();
+    assert.equal(t.f.shown()[1].title, '新問題');
+  } finally {
+    await t.done();
+  }
+});
+
+test('notify: a late read of the saved language cannot override the current Orca language', async () => {
+  const f = fakeOrca();
+  const saved = Promise.withResolvers();
+  f.orca.storage.get = () => saved.promise;
+  const notifier = createNotifier(f.orca, createConnections(f.orca));
+  notifier.start();
+  try {
+    await notifier.setLocale({ locale: 'en' });
+    saved.resolve('zh');
+    await saved.promise;
+    assert.equal(notifier.text.t('notify.title'), 'New issue');
+    assert.equal(JSON.parse(f.store.get('notify.locale')), 'en');
+  } finally {
+    notifier.stop();
   }
 });
 

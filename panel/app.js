@@ -2,7 +2,7 @@
 // layout on slots, worker event subscriptions; screens are views/*.js, shared code is core/*.js (ADR 0011), layouts are
 // layouts/*.js (ADR 0012, 0014). tools/build.mjs glues the modules into one <script type="module">: the order is MODULES
 // in tools/build.mjs.
-import { LOCALE, t } from './i18n.js';
+import { LOCALE, setPanelLocale, t } from './i18n.js';
 import { initTheme } from './core/theme.js';
 import { router } from './core/router.js';
 import { connState } from './core/conn.js';
@@ -72,7 +72,23 @@ if (IN_TAB) {
 if (hasOrca) {
   // Connections and issues are also changed by the other panel (sidebar <-> tab); the worker sends events to all.
   wireEvents(ctx);
-  // The worker does not know the locale: notifications use the panel language (ADR 0009).
-  request(REQ.notifyLocale, { locale: LOCALE }).catch(() => {});
-  checkWorker(ctx);
+  // Before Orca's initial theme arrives, locale can still be the OS language. The first worker reply
+  // also covers frames that received the theme before this script ran. There is no locale event.
+  let reportedLocale;
+  const syncLocale = () => {
+    if (setPanelLocale(window.orca.locale)) {
+      document.documentElement.lang = LOCALE;
+      // The tab normally keeps its list mounted across route changes.
+      layout.outlets.side?.clear();
+      router.render();
+    }
+    if (reportedLocale !== LOCALE) {
+      reportedLocale = LOCALE;
+      request(REQ.notifyLocale, { locale: LOCALE }).catch(() => {});
+    }
+  };
+  window.orca.on?.('theme', syncLocale);
+  window.addEventListener('focus', syncLocale);
+  document.addEventListener('visibilitychange', () => !document.hidden && syncLocale());
+  checkWorker(ctx).then(syncLocale);
 }

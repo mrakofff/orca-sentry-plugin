@@ -31,7 +31,7 @@ Works with self-hosted Sentry (24.x and newer) and sentry.io, with several conne
   click, with Undo (see below).
 - **Full-screen tab** with a wide two-column layout, opened from the sidebar, the status bar or the command palette
   (**Sentry: open tab**).
-- Light and dark Orca themes; English and Russian interface (follows the Orca language).
+- Light and dark themes follow Orca, as does the interface language (English, Russian, Simplified Chinese or Traditional Chinese).
 
 ![The issue card in the full-screen tab: event graph, tags, stack trace, light theme](assets/screenshots/tab-light.png)
 
@@ -268,7 +268,9 @@ Orca never gets a key, so its `sentry` MCP server simply fails to authenticate.
   rate limit (`429`) the plugin pauses until the reset time.
 - Self-hosted Sentry older than 24.x is not supported. A user token is needed: an Organization Token cannot read issues.
 - Sentry's own pages (Discover, Performance, Replays, Releases, alerts) are out of scope; use “Open in Sentry” from the card.
-- Language follows Orca at the time the panel is loaded; change it, then reload the panel.
+- The sidebar and full-screen tab use Orca's interface language, with English as the fallback. After changing
+  languages in Orca, reload any open panel or tab that still shows the previous language. Notifications and the
+  status bar use the last language reported by a panel. Command names and plugin settings remain in English.
 
 ## License
 

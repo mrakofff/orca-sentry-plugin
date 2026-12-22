@@ -1,4 +1,4 @@
-import { t, fmtDate, LOCALE } from '../i18n.js';
+import { t, fmtDate } from '../i18n.js';
 import { Component } from '../../kit/panel/component.js';
 import { append, clear, h, icon } from '../core/dom.js';
 import { fmtCount } from '../core/format.js';
@@ -25,7 +25,7 @@ const GRAPH_METRICS = [
   ['users', 'card.users'],
 ];
 const GRAPH_UNIT_SECONDS = { m: 60, h: 3600, d: 86400 };
-const AXIS_TIME = new Intl.DateTimeFormat(LOCALE, { timeStyle: 'short' });
+const AXIS_TIME = { timeStyle: 'short' };
 
 /** Sentry interval (`5m`, `6h`, `1d`) → seconds; unrecognized → 0. */
 export function intervalSeconds(interval) {
@@ -61,19 +61,19 @@ export function bucketAt(x, width, count) {
 
 // Sentry buckets are aligned to UTC midnight: dates from 6 h up are shown in UTC, otherwise west of UTC the date shifts by a day.
 const UTC = { timeZone: 'UTC' };
-const DAY = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', ...UTC });
-const DAY_SHORT = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', ...UTC });
+const DAY = { dateStyle: 'medium', ...UTC };
+const DAY_SHORT = { day: 'numeric', month: 'short', ...UTC };
 
 /** Bucket label: an interval of a day or more — date only, otherwise date and time; Sentry seconds → ms. */
 export function fmtBucket(ts, interval) {
   const ms = ts * 1000;
-  return intervalSeconds(interval) < GRAPH_UNIT_SECONDS.d ? fmtDate(ms) : DAY.format(new Date(ms));
+  return fmtDate(ms, intervalSeconds(interval) < GRAPH_UNIT_SECONDS.d ? undefined : DAY);
 }
 
 // Axis label: up to 6 h — time, beyond that — day and month (large buckets cannot be told apart by hour).
 function fmtAxis(ts, interval) {
   const fmt = intervalSeconds(interval) < 6 * GRAPH_UNIT_SECONDS.h ? AXIS_TIME : DAY_SHORT;
-  return fmt.format(new Date(ts * 1000));
+  return fmtDate(ts * 1000, fmt);
 }
 
 const graphSvg = (tag, attrs) => {

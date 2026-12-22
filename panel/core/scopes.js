@@ -7,25 +7,25 @@ const SCOPE_MAP = [
     scope: 'event:read',
     section: 'Issue & Event',
     level: 'Read',
-    gives: t('scopes.eventRead.gives'),
+    gives: 'scopes.eventRead.gives',
     required: true,
   },
   {
     scope: 'event:write',
     section: 'Issue & Event',
     level: 'Read & Write',
-    gives: t('scopes.eventWrite.gives'),
+    gives: 'scopes.eventWrite.gives',
   },
   {
     scope: 'org:read',
     section: 'Organization',
     level: 'Read',
-    gives: t('scopes.orgRead.gives'),
+    gives: 'scopes.orgRead.gives',
     required: true,
   },
-  { scope: 'project:read', section: 'Project', level: 'Read', gives: t('scopes.projectRead.gives'), required: true },
-  { scope: 'member:read', section: 'Member', level: 'Read', gives: t('scopes.memberRead.gives') },
-  { scope: 'team:read', section: 'Team', level: 'Read', gives: t('scopes.teamRead.gives') },
+  { scope: 'project:read', section: 'Project', level: 'Read', gives: 'scopes.projectRead.gives', required: true },
+  { scope: 'member:read', section: 'Member', level: 'Read', gives: 'scopes.memberRead.gives' },
+  { scope: 'team:read', section: 'Team', level: 'Read', gives: 'scopes.teamRead.gives' },
 ];
 
 const scopeInfo = (scope) => SCOPE_MAP.find((s) => s.scope === scope);
@@ -44,7 +44,7 @@ export function can(conn, scope) {
 export function scopeHint(scope) {
   const s = scopeInfo(scope);
   return s
-    ? t('scopes.hint', { section: s.section, level: s.level, scope, gives: s.gives })
+    ? t('scopes.hint', { section: s.section, level: s.level, scope, gives: t(s.gives) })
     : t('scopes.hintUnknown', { scope });
 }
 
@@ -92,7 +92,7 @@ export function warningLines(warnings) {
         section,
         level: list.at(-1).level,
         required: list.some((s) => s.required) ? t('scopes.required') : '',
-        gives: list.map((s) => s.gives).join('; '),
+        gives: list.map((s) => t(s.gives)).join('; '),
       }),
     ),
   ];
@@ -114,7 +114,7 @@ export const scopeHelp = () =>
         h('th', null, t('scopes.colGives')),
       ),
       SCOPE_MAP.map((s) =>
-        h('tr', null, h('td', null, s.section), h('td', null, s.level, s.required && ' *'), h('td', null, s.gives)),
+        h('tr', null, h('td', null, s.section), h('td', null, s.level, s.required && ' *'), h('td', null, t(s.gives))),
       ),
     ),
     h('div', null, t('scopes.helpNote')),
