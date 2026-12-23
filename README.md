@@ -130,7 +130,7 @@ The plugin runs as a `trusted-worker` and requests eight capabilities. Orca asks
 | `workspace:read`      | Find the focused workspace (its path) to open the tab and to open a stack-trace file from the card in that workspace.    |
 | `workspace:write`     | Create the marker file `Sentry.sentry` in the workspace root — Orca opens a custom editor (the full-screen tab) only for a file. The file is added to the repository's local `.git/info/exclude`, so it never shows up in `git status`. It holds only a connection id and an issue id. |
 | `workspace:create`    | “Fix in worktree”: create a new worktree (and branch) for an issue. Only after you press Start in the form.              |
-| `agent:launch`        | “Fix in worktree”: start the agent you picked (Claude Code or Codex) in that new worktree. Only after you press Start.   |
+| `agent:launch`        | Start the agent you picked in the new worktree when you press **Start**. |
 | `notifications:show`  | Show an Orca notification about new issues.                                                                              |
 | `storage:own`         | Keep the connection list and the set of already-notified issues. No secrets.                              |
 | `secrets:own`         | Keep the Sentry tokens in the OS keyring.                                                                                |
@@ -139,8 +139,13 @@ The plugin runs as a `trusted-worker` and requests eight capabilities. Orca asks
 ### Permissions for “Fix in worktree”
 
 The **Fix in worktree** button on the issue card opens a form (worktree name, agent, prompt) and, only when you press
-**Start**, asks Orca to create a worktree in the project of the current workspace and start the agent there. That needs
-`workspace:create` and `agent:launch`. Safety rules the plugin keeps:
+**Start**, asks Orca to create a worktree in the project of the current workspace and start the selected agent there. That
+needs `workspace:create` and `agent:launch`.
+
+Each time the form opens, the plugin uses Orca's bundled `agent installed` command to list enabled agent CLIs for the
+current workspace. It preselects Orca's default when available, otherwise the first agent in the list. On OrcaX you can
+also pick a specific third-party Codex provider. **Start** checks that your choice is still available before creating the
+worktree. **No agent** lets you create just the worktree, even if the list is empty or the CLI is unavailable.
 
 - **Nothing starts on its own.** The form shows the full prompt and you can edit everything before Start.
 - **The default prompt holds no Sentry text** — only fixed instructions, the issue's short id (like `WEB-1A`) and a link built

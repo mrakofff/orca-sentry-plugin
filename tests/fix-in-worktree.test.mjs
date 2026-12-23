@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  AGENTS,
   buildPrompt,
   checkShortId,
   checkWorktreeName,
@@ -19,6 +18,10 @@ import { ERROR_CODES, REQUESTS } from '../worker/protocol.mjs';
 const WS = 'identity:wt2:local:11111111-1111-4111-8111-111111111111';
 const NEW_WS = 'identity:wt2:local:22222222-2222-4222-8222-222222222222';
 const CONN = { id: 'c1', name: 'Self', url: 'https://sentry.example/', org: 'acme', token: 'sntryu_SECRET_TOKEN' };
+const availableAgents = async () => [
+  { id: 'claude', name: 'Claude', default: true },
+  { id: 'codex', name: 'Codex', default: false },
+];
 
 // A hostile Sentry issue: every text field tries to steer an agent; only `shortId` may reach the prompt and the name.
 const HOSTILE = {
@@ -49,6 +52,7 @@ function setup({
   projects = [{ id: 'proj-1', name: 'app', kind: 'git', hostId: 'local', path: '/w/app' }],
   create = async () => ({ workspaceId: NEW_WS, terminalId: 't1' }),
   issue = async () => ({ id: '10', shortId: 'WEB-1A', ...HOSTILE }),
+  listAgents = availableAgents,
   extraWorkspaces = [],
 } = {}) {
   const calls = [];
@@ -97,7 +101,7 @@ function setup({
     },
   };
   const links = createLinks(orca, { now: () => 5 });
-  const fix = createFix(orca, connections, { issues, links });
+  const fix = createFix(orca, connections, { issues, links, listAgents });
   const creates = () => calls.filter((c) => c.method === 'workspace.create');
   return { orca, fix, links, calls, creates, logs, issueCalls, connections, issues };
 }
@@ -114,7 +118,10 @@ test('default prompt: fixed text + short id + a permalink built from the connect
   assert.equal(d.available, true);
   assert.equal(d.name, 'sentry/web-1a');
   assert.equal(d.agent, 'claude');
-  assert.deepEqual(d.agents, ['claude', 'codex', 'none']);
+  assert.deepEqual(
+    d.agents.map((item) => item.value),
+    ['claude', 'codex'],
+  );
   assert.ok(d.prompt.includes('WEB-1A'));
   assert.ok(d.prompt.includes('https://sentry.example/organizations/acme/issues/10/'));
   const everything = JSON.stringify(d);
@@ -181,9 +188,101 @@ test('what the user typed is theirs: an edited name and prompt are passed as typ
   assert.ok(!('prompt' in s.creates()[1].params));
 });
 
+test('opening the form and starting use enabled agents of the focused workspace, including new agent ids', async () => {
+  const paths = [];
+  const s = setup({
+    listAgents: async (path) => {
+      paths.push(path);
+      return [
+        { id: 'codex', name: 'Codex' },
+        { id: 'qwen-code', name: 'Qwen Code', default: true, command: 'private' },
+      ];
+    },
+  });
+  const input = { connectionId: 'c1', issueId: '10' };
+  s.fix.availability();
+  assert.deepEqual(paths, []);
+  const d = await s.fix.defaults(input);
+  assert.deepEqual(d.agents, [
+    { value: 'codex', agent: 'codex', name: 'Codex' },
+    { value: 'qwen-code', agent: 'qwen-code', name: 'Qwen Code' },
+  ]);
+  assert.equal(d.agent, 'qwen-code');
+  assert.deepEqual(s.creates(), []);
+  await s.fix.start({ ...input, agent: d.agent, prompt: 'fix it' });
+  assert.deepEqual(paths, ['/w/app', '/w/app']);
+  assert.deepEqual(s.creates()[0].params, {
+    projectId: 'proj-1',
+    name: 'sentry/web-1a',
+    open: true,
+    agent: 'qwen-code',
+    prompt: 'fix it',
+  });
+});
+
+test('third-party Codex keeps the selected provider even if the default changes before Start', async () => {
+  const providers = [
+    { id: 'first', name: 'First', default: false },
+    { id: 'team-2', name: 'Team', default: true, model: 'private-model' },
+  ];
+  const s = setup({
+    listAgents: async () => [
+      { id: 'codex', name: 'Codex' },
+      { id: 'codex-third-party', name: 'Third-party Codex', default: true, providers },
+    ],
+  });
+  const input = { connectionId: 'c1', issueId: '10' };
+  const d = await s.fix.defaults(input);
+  assert.equal(d.agent, 'codex-third-party:team-2');
+  assert.deepEqual(
+    d.agents.map((a) => a.name),
+    ['Codex', 'First', 'Team'],
+  );
+  assert.ok(!JSON.stringify(d).includes('private-model'));
+  providers[0].default = true;
+  providers[1].default = false;
+  await s.fix.start({ ...input, agent: d.agent, prompt: 'fix' });
+  assert.deepEqual(s.creates()[0].params, {
+    projectId: 'proj-1',
+    name: 'sentry/web-1a',
+    open: true,
+    agent: 'codex-third-party',
+    codexProviderId: 'team-2',
+    prompt: 'fix',
+  });
+  providers.pop();
+  await code(s.fix.start({ ...input, agent: d.agent }), 'fix_agent_unavailable');
+  assert.equal(s.creates().length, 1);
+  assert.equal((await s.fix.defaults(input)).agent, 'codex-third-party:first');
+});
+
+test('missing or unknown agents fail before contacting Sentry or creating a workspace', async () => {
+  const s = setup();
+  for (const agent of ['rm', 'constructor', 'gemini', 'codex-third-party:unlisted']) {
+    await code(s.fix.start({ connectionId: 'c1', issueId: '10', agent }), 'fix_agent_unavailable');
+  }
+  assert.deepEqual(s.issueCalls, []);
+  assert.deepEqual(s.creates(), []);
+});
+
+test('a failed or empty lookup offers only worktree creation and never substitutes another agent', async () => {
+  for (const rows of [null, []]) {
+    const s = setup({ listAgents: async () => rows });
+    const input = { connectionId: 'c1', issueId: '10' };
+    const d = await s.fix.defaults(input);
+    assert.equal(d.agent, 'none');
+    assert.deepEqual(d.agents, []);
+    assert.equal(d.agentsUnavailable, rows === null);
+    await code(s.fix.start({ ...input, agent: 'claude' }), 'fix_agent_unavailable');
+    assert.deepEqual(s.creates(), []);
+    await s.fix.start({ ...input, agent: d.agent });
+    assert.deepEqual(s.creates()[0].params, { projectId: 'proj-1', name: 'sentry/web-1a', open: true });
+  }
+});
+
 test('agent none: only the worktree is created — no agent and no prompt reach the host', async () => {
   for (const agent of [undefined, null, 'none']) {
-    const s = setup();
+    const s = setup({ listAgents: () => assert.fail('no lookup on worktree-only launch') });
     const out = await s.fix.start({ connectionId: 'c1', issueId: '10', agent, prompt: 'ignored without an agent' });
     assert.deepEqual(s.creates()[0].params, { projectId: 'proj-1', name: 'sentry/web-1a', open: true });
     assert.equal(out.agent, null);
@@ -294,6 +393,7 @@ test('input is validated before any host or Sentry call; unknown options (a bypa
     { permissionMode: 'bypassPermissions' },
     { setup: 'skip' },
     { command: 'claude --dangerously-skip-permissions' },
+    { agent: 'codex', codexProviderId: 'other' },
     { projectId: 'other-project' },
     { hostId: 'ssh:x' },
     { baseBranch: 'main' },
@@ -311,9 +411,13 @@ test('input is validated before any host or Sentry call; unknown options (a bypa
     { connectionId: '', issueId: '10' },
     { connectionId: 'c1', issueId: '' },
     { connectionId: 'c1', issueId: 'WEB-1' },
-    { connectionId: 'c1', issueId: '10', agent: 'rm' },
+    { ...base, agent: 1 },
+    { ...base, agent: ['codex'] },
+    { ...base, agent: 'codex:wrong' },
+    { ...base, agent: 'codex-third-party' },
+    { ...base, agent: 'codex-third-party:a:extra' },
+    { ...base, agent: 'codex-third-party:../bad' },
     { connectionId: 'c1', issueId: '10', agent: 'claude --dangerously-skip-permissions' },
-    { connectionId: 'c1', issueId: '10', agent: 'constructor' },
     { connectionId: 'c1', issueId: '10', prompt: 42 },
     { connectionId: 'c1', issueId: '10', prompt: 'x'.repeat(8001) },
     { connectionId: 'c1', issueId: '10', name: '--upload-pack=x' },
@@ -322,7 +426,6 @@ test('input is validated before any host or Sentry call; unknown options (a bypa
   }
   assert.deepEqual(s.calls, [], 'nothing reached the host');
   assert.deepEqual(s.issueCalls, []);
-  assert.deepEqual([...AGENTS], ['claude', 'codex']);
 });
 
 test('nothing launches without fix.start: check and defaults never call workspace.create', async () => {
@@ -332,7 +435,11 @@ test('nothing launches without fix.start: check and defaults never call workspac
   await s.fix.defaults({ connectionId: 'c1', issueId: '10' });
   assert.equal(s.creates().length, 0);
   const handlers = {};
-  registerFix(s.orca, (name, fn) => (handlers[name] = fn), s.connections, { issues: s.issues, links: s.links });
+  registerFix(s.orca, (name, fn) => (handlers[name] = fn), s.connections, {
+    issues: s.issues,
+    links: s.links,
+    listAgents: availableAgents,
+  });
   assert.deepEqual(Object.keys(handlers).sort(), [REQUESTS.fixCheck, REQUESTS.fixDefaults, REQUESTS.fixStart].sort());
   assert.deepEqual(handlers[REQUESTS.fixCheck](), { available: true, reason: null, maybeDenied: false });
   await handlers[REQUESTS.fixDefaults]({ connectionId: 'c1', issueId: '10' });
@@ -519,7 +626,7 @@ test('a Sentry failure stops the launch before workspace.create', async () => {
 });
 
 test('error codes of the feature are registered for translation', () => {
-  for (const c of ['fix_unavailable', 'fix_no_project', 'fix_failed', 'fix_agent_failed']) {
+  for (const c of ['fix_unavailable', 'fix_no_project', 'fix_failed', 'fix_agent_failed', 'fix_agent_unavailable']) {
     assert.ok(ERROR_CODES.includes(c), c);
   }
 });

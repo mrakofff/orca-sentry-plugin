@@ -1,14 +1,12 @@
 // Stack frame → file of the current workspace in the Orca editor at a line (ORC-14, ADR 0013). Only the CLI
 // `orca file open --line` can do a line; the host's `editor.open` opens a file without a position, so it is the fallback.
-import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { SentryError } from './errors.mjs';
+import { orcaCliBin, runCli } from './orca-cli.mjs';
 import { REQUESTS } from './protocol.mjs';
 import { resolveWorkspace } from './workspace.mjs';
 
-const CLI_TIMEOUT_MS = 15_000;
 // The frame path is untrusted data: length and depth are bounded, one stat per suffix.
 const MAX_PATH_LEN = 2048;
 const MAX_SEGMENTS = 32;
@@ -99,44 +97,6 @@ export async function findFrameFile(root, input) {
   }
   return null;
 }
-
-/**
- * Orca CLI binary candidates in order: `ORCA_CLI_COMMAND` / `ORCA_CLI_BIN_DIR` (Orca sets them for its processes),
- * `resourcesPath/bin`, relative to the `execPath` directory: `resources/bin` and `../bin` (as in Git Control).
- */
-export function orcaCliCandidates({
-  env = process.env,
-  platform = process.platform,
-  resourcesPath = process.resourcesPath,
-  execPath = process.execPath,
-} = {}) {
-  const exe = platform === 'win32' ? 'orca.exe' : 'orca';
-  const execDir = execPath ? path.dirname(execPath) : null;
-  return [
-    env.ORCA_CLI_COMMAND,
-    env.ORCA_CLI_BIN_DIR && path.join(env.ORCA_CLI_BIN_DIR, exe),
-    resourcesPath && path.join(resourcesPath, 'bin', exe),
-    execDir && path.join(execDir, 'resources', 'bin', exe),
-    execDir && path.join(execDir, '..', 'bin', exe),
-  ].filter(Boolean);
-}
-
-/** The first absolute existing candidate; `.cmd`/`.bat` cannot run without a shell, so they are skipped. None: null. */
-export function orcaCliBin({ exists = existsSync, ...where } = {}) {
-  return (
-    orcaCliCandidates(where).find(
-      (p) => typeof p === 'string' && path.isAbsolute(p) && !/\.(cmd|bat)$/i.test(p) && exists(p),
-    ) ?? null
-  );
-}
-
-// Argument array without a shell: the frame path is not interpreted by a shell.
-const runCli = (bin, args) =>
-  new Promise((resolve, reject) => {
-    execFile(bin, args, { timeout: CLI_TIMEOUT_MS, windowsHide: true, shell: false }, (err, stdout) =>
-      err ? reject(err) : resolve(String(stdout)),
-    );
-  });
 
 const posInt = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 

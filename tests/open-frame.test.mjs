@@ -9,11 +9,10 @@ import {
   framePaths,
   frameSuffixes,
   openFrame,
-  orcaCliBin,
-  orcaCliCandidates,
   pathSegments,
   registerFrame,
 } from '../worker/open-frame.mjs';
+import { orcaCliBin, orcaCliCandidates } from '../worker/orca-cli.mjs';
 import { REQUESTS } from '../worker/protocol.mjs';
 
 async function tempDir(t, prefix = 'orca-sentry-frame-') {
@@ -181,8 +180,11 @@ test('orcaCliCandidates: env, resourcesPath, relative to execPath: resources/bin
     '/env/orca',
     '/bindir/orca',
     '/App/Contents/Resources/bin/orca',
+    '/App/Contents/Resources/bin/orcax',
     '/App/Contents/MacOS/resources/bin/orca',
+    '/App/Contents/MacOS/resources/bin/orcax',
     '/App/Contents/bin/orca',
+    '/App/Contents/bin/orcax',
   ]);
   assert.deepEqual(orcaCliCandidates({ platform: 'win32', env: {}, resourcesPath: null, execPath: null }), []);
   assert.ok(!orcaCliCandidates({ env: {} }).some((p) => p.startsWith(path.join(process.cwd(), 'bin'))));

@@ -38,7 +38,10 @@ const ISSUE = { id: '10', shortId: 'WEB-1A' };
 const DEFAULTS = {
   available: true,
   reason: null,
-  agents: ['claude', 'codex', 'none'],
+  agents: [
+    { value: 'claude', agent: 'claude', name: 'Claude' },
+    { value: 'codex', agent: 'codex', name: 'Codex' },
+  ],
   agent: 'claude',
   name: 'sentry/web-1a',
   prompt: 'DEFAULT PROMPT',
@@ -184,6 +187,59 @@ test('opening the form re-checks, shows name / agent / full prompt, and sends no
   closeForm();
   await tick();
   assert.deepEqual(of(REQ.fixStart), [], 'Cancel does not launch either');
+});
+
+test('the form lists Orca labels as text, selects its default provider and sends only the chosen value', async () => {
+  reset();
+  const selected = 'codex-third-party:team';
+  const { ctx, of } = setup({
+    [REQ.fixDefaults]: () => ({
+      ...DEFAULTS,
+      agents: [
+        { value: 'future', agent: 'future', name: '<New Agent>' },
+        { value: selected, agent: 'codex-third-party', name: 'Team', codexProviderId: 'team' },
+      ],
+      agent: selected,
+    }),
+    [REQ.fixStart]: () => ({ workspaceId: 'w', name: 'n', agent: 'codex-third-party', linked: true }),
+  });
+  await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
+  const f = form();
+  assert.deepEqual(
+    f.agent.children.map((opt) => [opt.attrs.value, opt.text, 'selected' in opt.attrs]),
+    [
+      ['future', '<New Agent>', false],
+      [selected, 'fix.agents.codexProvider', true],
+      ['none', 'fix.agents.none', false],
+    ],
+  );
+  fill(f, { agent: selected });
+  f.submit();
+  await tick();
+  assert.deepEqual(of(REQ.fixStart)[0][1], {
+    connectionId: 'c1',
+    issueId: '10',
+    name: DEFAULTS.name,
+    agent: selected,
+    prompt: DEFAULTS.prompt,
+  });
+});
+
+test('empty and unavailable agent lists explain why the form only offers worktree creation', async () => {
+  for (const agentsUnavailable of [false, true]) {
+    reset();
+    const { ctx } = setup({
+      [REQ.fixDefaults]: () => ({ ...DEFAULTS, agents: [], agentsUnavailable, agent: 'none' }),
+    });
+    await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
+    const f = form();
+    assert.deepEqual(
+      f.agent.children.map((opt) => opt.attrs.value),
+      ['none'],
+    );
+    assert.ok(f.root.text.includes(agentsUnavailable ? 'fix.agents.unavailable' : 'fix.agents.empty'));
+    closeForm();
+  }
 });
 
 test('Start sends exactly what the form holds (trimmed name, edited prompt), then a toast and a links re-read', async () => {
@@ -353,9 +409,9 @@ test('every text key the button and the form use exists in the real en and ru ca
   for (const text of [...texts(f.root), ...toastsEl.children.flatMap(texts)]) {
     note(text);
   }
-  for (const id of DEFAULTS.agents) {
-    note(`fix.agents.${id}`); // the option labels are built from the agent ids
-  }
+  note('fix.agents.codexProvider');
+  note('fix.agents.empty');
+  note('fix.agents.unavailable');
   note('fix.starting');
   note('fix.busy');
   note('fix.started');
@@ -365,7 +421,7 @@ test('every text key the button and the form use exists in the real en and ru ca
     assert.ok(catalogs.en.has(key), `en: ${key}`);
     assert.ok(catalogs.ru.has(key), `ru: ${key}`);
   }
-  for (const code of ['fix_unavailable', 'fix_no_project', 'fix_failed', 'fix_agent_failed']) {
+  for (const code of ['fix_unavailable', 'fix_no_project', 'fix_failed', 'fix_agent_failed', 'fix_agent_unavailable']) {
     assert.ok(catalogs.en.has(`error.${code}`) && catalogs.ru.has(`error.${code}`), code);
   }
 });

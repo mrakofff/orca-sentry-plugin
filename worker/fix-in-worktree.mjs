@@ -3,14 +3,12 @@
 // builds itself — no Sentry title/culprit/tags/messages. The agent runs in its normal mode: no permission-bypass option exists in
 // the host call we build (a fixed set of keys). Nothing is written to Sentry; the token never leaves the connections layer.
 import { SentryError } from './errors.mjs';
+import { agentChoices, installedAgents, validAgentValue } from './installed-agents.mjs';
 import { issuePermalink } from './permalink.mjs';
 import { REQUESTS } from './protocol.mjs';
 import { resolveWorkspace } from './workspace.mjs';
 
 export const CAPABILITIES = Object.freeze(['workspace:create', 'agent:launch']);
-// Agent ids as the host knows them (`agent.resume` lists them); anything else is refused. `none` — create the worktree only.
-export const AGENTS = Object.freeze(['claude', 'codex']);
-export const DEFAULT_AGENT = 'claude';
 export const MAX_NAME = 100;
 export const MAX_PROMPT = 8000;
 const MAX_HOST_MESSAGE = 300;
@@ -123,16 +121,20 @@ export function parseStart(input) {
   const issueId = checkIssueId(input.issueId);
   const name = input.name == null || input.name === '' ? null : checkWorktreeName(input.name);
   const { agent, prompt } = input;
-  if (agent != null && agent !== 'none' && !AGENTS.includes(agent)) {
+  if (agent != null && !validAgentValue(agent)) {
     throw invalid('Unknown agent');
   }
   if (prompt != null && (typeof prompt !== 'string' || prompt.length > MAX_PROMPT)) {
     throw invalid(`The prompt must be a string of at most ${MAX_PROMPT} characters`);
   }
-  return { connectionId, issueId, name, agent: AGENTS.includes(agent) ? agent : null, prompt: prompt ?? null };
+  return { connectionId, issueId, name, agent: agent === 'none' ? null : (agent ?? null), prompt: prompt ?? null };
 }
 
-export function createFix(orca, connections, { issues, links, resolveFocused = resolveWorkspace } = {}) {
+export function createFix(
+  orca,
+  connections,
+  { issues, links, resolveFocused = resolveWorkspace, listAgents = installedAgents } = {},
+) {
   /**
    * { available, reason: null | 'no_method', maybeDenied }; no host call, so it is safe to run as often as needed. Only the host
    * method is a gate: `grantedCapabilities` is informational (read when the worker starts), so a missing kind there just sets
@@ -186,7 +188,7 @@ export function createFix(orca, connections, { issues, links, resolveFocused = r
         });
       }
     }
-    return { projectId, focusedId: ws.id };
+    return { projectId, focusedId: ws.id, path: ws.path };
   }
 
   async function shortIdOf(connectionId, issueId) {
@@ -202,13 +204,12 @@ export function createFix(orca, connections, { issues, links, resolveFocused = r
     if (!a.available) {
       return { ...a, agents: [], agent: null, name: null, prompt: null };
     }
-    await focusedProject();
+    const { path } = await focusedProject();
     const conn = await connections.resolveConnection({ connectionId });
-    const shortId = await shortIdOf(connectionId, issueId);
+    const [shortId, agents] = await Promise.all([shortIdOf(connectionId, issueId), listAgents(path)]);
     return {
       ...a,
-      agents: [...AGENTS, 'none'],
-      agent: DEFAULT_AGENT,
+      ...agentChoices(agents),
       name: defaultWorktreeName(shortId),
       prompt: buildPrompt({ shortId, permalink: issuePermalink(conn, issueId) }),
     };
@@ -218,14 +219,21 @@ export function createFix(orca, connections, { issues, links, resolveFocused = r
   async function start(input) {
     const req = parseStart(input);
     requireAvailable();
-    const { projectId, focusedId } = await focusedProject();
+    const { projectId, focusedId, path } = await focusedProject();
+    const choice = req.agent && agentChoices(await listAgents(path)).agents.find((item) => item.value === req.agent);
+    if (req.agent && !choice) {
+      throw new SentryError('The selected agent or provider is unavailable', { errorCode: 'fix_agent_unavailable' });
+    }
     const conn = await connections.resolveConnection({ connectionId: req.connectionId });
     const shortId = await shortIdOf(req.connectionId, req.issueId);
     const name = req.name ?? defaultWorktreeName(shortId);
     // The host call gets a fixed set of keys; the agent starts in its normal mode (no permission-bypass flag exists here).
     const params = { projectId, name, open: true };
-    if (req.agent) {
-      params.agent = req.agent;
+    if (choice) {
+      params.agent = choice.agent;
+      if (choice.codexProviderId) {
+        params.codexProviderId = choice.codexProviderId;
+      }
       const prompt = req.prompt ?? buildPrompt({ shortId, permalink: issuePermalink(conn, req.issueId) });
       if (prompt !== '') {
         params.prompt = prompt;
@@ -262,7 +270,7 @@ export function createFix(orca, connections, { issues, links, resolveFocused = r
     if (typeof workspaceId !== 'string' || !workspaceId) {
       throw new SentryError('Orca did not return the new workspace', { errorCode: 'fix_failed' });
     }
-    return { workspaceId, name, agent: req.agent, linked: await link(workspaceId) };
+    return { workspaceId, name, agent: params.agent ?? null, linked: await link(workspaceId) };
   }
 
   return { availability, defaults, start };

@@ -102,7 +102,14 @@ export async function openFixForm(ctx, { issue, connectionId }) {
         type: 'select',
         label: t('fix.agent'),
         value: d.agent,
-        options: d.agents.map((id) => [id, t(`fix.agents.${id}`)]),
+        options: [
+          ...d.agents.map(({ value, name, codexProviderId }) => [
+            value,
+            codexProviderId ? t('fix.agents.codexProvider', { name }) : name,
+          ]),
+          ['none', t('fix.agents.none')],
+        ],
+        hint: d.agentsUnavailable ? t('fix.agents.unavailable') : !d.agents.length && t('fix.agents.empty'),
       },
       { key: 'prompt', type: 'textarea', rows: 12, label: t('fix.prompt'), value: d.prompt, hint: t('fix.promptHint') },
     ],

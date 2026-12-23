@@ -340,13 +340,14 @@
       "checkFailed": "Could not check whether Orca allows this — try again later"
     },
     "title": "Fix {{id}} in a worktree",
-    "intro": "Creates a new worktree and branch, opens it and starts the agent there in its normal mode: it asks you before risky actions. The prompt below is sent as it is shown. Nothing is written to Sentry.",
+    "intro": "Orca creates a branch and opens a new worktree. If you choose an agent, it starts there in its normal mode and receives the prompt exactly as shown. Nothing is written to Sentry.",
     "name": "Worktree name",
     "nameHint": "Lowercase letters, digits and / _ . - only",
     "agent": "Agent",
     "agents": {
-      "claude": "Claude Code",
-      "codex": "Codex",
+      "codexProvider": "Third-party Codex · {{name}}",
+      "unavailable": "Could not load agents from Orca. Reopen this form to retry or create the worktree without an agent.",
+      "empty": "Orca found no enabled agents in this workspace. You can still create the worktree.",
       "none": "No agent (only create the worktree)"
     },
     "prompt": "Prompt",
@@ -427,6 +428,7 @@
     "fix_unavailable": "Orca does not allow this plugin to create workspaces and launch agents — check the plugin's permissions in Orca (or update Orca)",
     "fix_no_project": "The current workspace does not belong to a Git project — select a workspace of the repository to fix",
     "fix_failed": "Orca could not create the worktree",
+    "fix_agent_unavailable": "The selected agent or provider is unavailable. Reopen the form to refresh the list.",
     "fix_agent_failed": "The worktree was created and linked to the issue, but the agent did not start — open the worktree in Orca and start the agent there",
     "merge_not_found": "This proposal is no longer open — it was resolved, dismissed or the link was removed",
     "merge_no_repo": "The current workspace is not a local Git repository with a remote"

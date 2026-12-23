@@ -158,7 +158,6 @@ const DYNAMIC_PREFIXES = [
   'periods.',
   'sorts.',
   'fix.hint.',
-  'fix.agents.',
 ];
 
 test('catalogs: every key is referenced in the code (literal or a dynamic family)', () => {

@@ -80,6 +80,7 @@ export const ERROR_CODES = Object.freeze([
   'fix_unavailable',
   'fix_no_project',
   'fix_failed',
+  'fix_agent_unavailable',
   'fix_agent_failed',
   'merge_not_found',
   'merge_no_repo',
