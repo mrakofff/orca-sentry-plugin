@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import net from 'node:net';
-import { test } from 'node:test';
+import path from 'node:path';
+import { after, test } from 'node:test';
 import { createI18n } from '../panel/i18n.js';
 import { HOOK, isDevCopy, NOTIFIED_KEY, registerMcp, SETTING_KEY } from '../worker/mcp.mjs';
 import { KEY_ENV, KEY_SHAPE, KEYS_STORAGE } from '../worker/mcp-keys.mjs';
@@ -11,6 +12,9 @@ import { fakeOrca, makeWorld, TOKEN, WS1 } from './helpers/mcp-world.mjs';
 const read = (f) => JSON.parse(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
 const catalogs = { en: read('locales/en.json'), ru: read('locales/ru.json') };
 const INSTALLED = `/u/orca/plugins/mrakofff.sentry/${'ab'.repeat(32)}`;
+mkdirSync('.tmp', { recursive: true });
+const socketDir = mkdtempSync('.tmp/mcp-wiring-');
+after(() => rmSync(socketDir, { recursive: true, force: true }));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const LAUNCH = {
   agent: 'claude',
@@ -40,6 +44,8 @@ async function setup({ locale = 'en', connections = [{ name: 'Prod', org: 'acme'
       notifier: { text: { t: (k, p) => i18n.t(k, p) } },
       version: '1.0.0',
       port: 0,
+      socketPath:
+        process.platform === 'win32' ? `\\\\.\\pipe\\sentry-test-${process.pid}` : path.join(socketDir, 'test.sock'),
       root: INSTALLED,
       ...options,
     },

@@ -1,6 +1,4 @@
-// Per-launch MCP keys (ORC-52). The agent.launch.before hook mints a random key for every agent Orca starts and puts it in
-// that agent's environment (SENTRY_MCP_KEY); the manifest's MCP url ends in `${SENTRY_MCP_KEY}`, so only that agent's
-// process can call the server. Only the sha256 of a key is kept (memory + storage), never the key: it is not logged either.
+// Terminal launches can carry SENTRY_MCP_KEY. Only the digest is persisted, never the key itself.
 import { createHash, randomBytes } from 'node:crypto';
 
 export const KEYS_STORAGE = 'mcp.keys.v1';

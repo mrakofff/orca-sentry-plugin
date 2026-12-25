@@ -197,14 +197,9 @@ Limits to know about:
 
 ## Use from agents
 
-The plugin contributes a **read-only MCP server** named `sentry`, so agents launched from Orca (a new agent tab, `orca agent
-launch`) can read Sentry without you pasting anything. It was verified with **Claude Code** only. A plain `claude` started in
-an ordinary terminal does not get it (Orca does not run the plugin's launch hook there), and Codex and other agents are not
-promised. It works only while Orca is running with the plugin enabled, and can be turned off with the **MCP for agents**
-setting (on by default). It adds no capability: when you approve the plugin Orca shows two extra lines, “hooks:
-agent.launch.before” and “mcpServers”.
-
-**Tools** (a static list; every tool only reads — nothing is ever written to Sentry):
+The plugin offers five **read-only** tools through the `sentry` MCP server. On macOS and Linux, open a local
+workspace in Orca, enable **MCP for agents** and start a new Codex chat. Ask it to call `sentry_status`.
+The agent needs Node.js on PATH. Existing sessions may need a restart after the plugin update.
 
 | Tool            | What it does                                                                                              |
 | --------------- | --------------------------------------------------------------------------------------------------------- |
@@ -214,32 +209,24 @@ agent.launch.before” and “mcpServers”.
 | `list_events`   | Recent events of an issue; at most 25.                                                                    |
 | `linked_issues` | Issues you linked to the workspace the agent was launched in.                                             |
 
-Every tool takes an optional `connection` (id or name); without it the only or the active connection is used.
+Issue tools accept an optional `connection` name or id. By default the worker uses the only or active connection.
 
-**How it works.** The MCP server lives inside the plugin's worker: a small HTTP server on **`127.0.0.1:47651`** (loopback only,
-never `0.0.0.0`; the port is fixed because Orca does not allow a placeholder in the port of an MCP url). The manifest points
-the agent at `http://127.0.0.1:47651/mcp/${SENTRY_MCP_KEY}`. Each time Orca launches an agent, the plugin's
-`agent.launch.before` hook creates a random **key for that launch** and puts it in the agent's environment as
-`SENTRY_MCP_KEY`; Claude Code fills it into the url. The plugin stores only the SHA-256 of a key (with the workspace and agent
-it was issued for, for 14 days, at most 1000 keys) — never the key itself, and it is never logged. The Sentry token stays in the
-worker and is never part of any answer. Nothing is installed or started outside Orca, and the hook never blocks or refuses a
-launch.
+**Local access.** Orca starts a small Node.js stdio client in the agent's working directory. Its full command is in
+`orca-plugin.json` because Orca resolves relative paths from the workspace. The client forwards MCP messages to
+the plugin worker. Sentry tokens stay with the worker. No packages are downloaded.
 
-**Who can call it (threat model).** A call needs the key from the agent's environment. The server refuses any request with
-an `Origin` header (browsers) or a `Host` other than `127.0.0.1:47651` / `localhost:47651` (DNS rebinding), and a key cannot be
-guessed. Other users of the machine and web pages cannot use it. A process of *your own user* that can read the agent's
-environment can use that agent's key — it already has the agent's level of trust.
-
-Honest limits of this model:
-
-- **The key is in the URL.** It can show up in the output of `/mcp` or `claude mcp list`, in agent debug logs and in
-  transcripts that print the environment. A new launch gets a *new* key but does **not** revoke the old one: an old key keeps
-  working until it expires (14 days) or you revoke it. **Revoke** all keys with the command **Sentry: revoke agent keys**;
-  turning off the **MCP for agents** setting does the same. Agents that are still running must be started again.
-- **Port capture.** The port is fixed. A process of your own user that manages to listen on `127.0.0.1:47651` *before* the
-  plugin does would receive the keys of agents that connect, and could answer with arbitrary text — that is, a prompt injection
-  into your agent. The plugin notices a taken port (notification and panel line) and retries opening it, but it cannot prevent
-  this; treat it like any other local process running as you.
+- **Codex chat on macOS and Linux.** The worker accepts connections over a Unix socket (0600) inside
+  `~/.orca-sentry-mcp` (0700), using the OS account's home directory even when the provider changes `HOME`.
+  The client reports its working directory once. The worker picks the deepest matching local Orca workspace
+  and refuses data access if that match is missing or ambiguous. Settings checks can still discover the tool list.
+  **Other processes running as the same OS user can report a known workspace path and read Sentry through the socket.**
+  Only use this on a trusted account. Workspace matching selects the context for `linked_issues`.
+- **Terminal sessions.** The `agent.launch.before` hook still supplies a per-launch `SENTRY_MCP_KEY`.
+  When present it must be valid. Windows pipe clients require this key. Clients with the old HTTP configuration
+  still need a valid key on `127.0.0.1:47651`. That URL can appear in terminal logs, so keep it private.
+  The worker stores only key digests, up to 1000, with a lifetime of 14 days.
+- **Revoke access.** Run **Sentry: revoke agent keys** to disconnect active clients and clear launch keys.
+  New local chats can connect again. Turn off **MCP for agents** to block future access as well.
 - **Personal data.** User tags and the event's user fields (id, email, IP, username) are not passed on. But breadcrumbs,
   exception messages and other event text can still contain personal data (an email in a log line, a name in a URL), and
   whatever an agent reads is sent to its model provider. Do not enable this for projects where that is not acceptable.
@@ -253,12 +240,10 @@ Honest limits of this model:
   data” above for what can still get through). Errors are fixed messages: Sentry's own error text is never forwarded.
 - A tool result is capped at about 60,000 characters; a request body at 1 MiB; at most 8 tool calls run at once.
 
-**If it does not work.** When the plugin starts, and again when you add a connection, it checks that the server could open its
-port and that the launch hook is registered. If not — for example port 47651 is taken by another process, maybe a second copy of
-the plugin — you get an Orca notification with the concrete reason, once per plugin version and reason, and the same text under
-the connections in the panel. For a dev-loaded copy (`local.sentry`) only the panel line is shown. An agent whose key is unknown
-or older than 14 days gets “MCP key is not valid for this session: start the agent again from Orca”; an agent not launched from
-Orca never gets a key, so its `sentry` MCP server simply fails to authenticate.
+**Troubleshooting.** Check that Orca is running with one copy of the plugin, that `node` is available,
+and that **MCP for agents** is enabled. The Connections panel reports a busy port, unavailable socket or missing hook.
+Start a fresh session in a local Orca workspace after changing the MCP configuration. The settings check verifies tool
+discovery. Calling `sentry_status` from that workspace verifies data access.
 
 ## Limitations
 

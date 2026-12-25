@@ -91,7 +91,7 @@
       {
         "key": "mcpAgents",
         "title": "MCP for agents",
-        "description": "Let agents launched from Orca read Sentry through a read-only MCP server on 127.0.0.1. When off, agents get no access key and the server does not answer.",
+        "description": "Allow read-only Sentry queries from local Orca workspaces through a private socket for your OS account and from terminals with a launch key. Turning this off closes existing sessions and revokes all launch keys.",
         "type": "boolean",
         "default": true
       }
@@ -122,7 +122,12 @@
     "mcpServers": [
       {
         "name": "sentry",
-        "url": "http://127.0.0.1:47651/mcp/${SENTRY_MCP_KEY}"
+        "command": "node",
+        "args": [
+          "--input-type=commonjs",
+          "--eval",
+          "const {stdin,stdout,env}=process;const file=process.platform==='win32'?'\\\\\\\\.\\\\pipe\\\\orca-sentry-mcp-v1':require('node:path').join(require('node:os').userInfo().homedir,'.orca-sentry-mcp','v1.sock');const socket=require('node:net').connect(file);socket.on('error',()=>{console.error('Orca Sentry worker unavailable');process.exitCode=1});socket.on('close',()=>stdin.destroy());socket.write(JSON.stringify({protocol:1,cwd:process.cwd(),key:env.SENTRY_MCP_KEY})+'\\n');stdin.pipe(socket).pipe(stdout)"
+        ]
       }
     ],
     "hooks": [

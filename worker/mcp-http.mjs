@@ -7,7 +7,7 @@ import { TOOL_NAMES, TOOLS } from './mcp-spec.mjs';
 import { errorText } from './mcp-tools.mjs';
 import { withAbort } from './sentry-api.mjs';
 
-// Static in orca-plugin.json (`mcpServers[0].url`: Orca forbids a placeholder in the host or port); tests keep them equal.
+// Existing terminal sessions keep using the keyed HTTP endpoint until they restart.
 export const MCP_PORT = 47651;
 export const HOST = '127.0.0.1';
 export const MAX_BODY = 1024 * 1024;
@@ -191,6 +191,12 @@ export function createMcpServer({
       case 'tools/list':
         return { status: 200, body: rpcReply(id, { tools: TOOLS }) };
       case 'tools/call':
+        if (!record) {
+          return {
+            status: 403,
+            body: rpcError(id, -32001, 'Start the agent in a local Orca workspace to read Sentry.'),
+          };
+        }
         return toolsCall(id, params, record);
       default:
         return { status: 200, body: rpcError(id, -32601, 'Method not found') };
@@ -271,6 +277,8 @@ export function createMcpServer({
   }
 
   return {
+    // Both transports authenticate before dispatch and share the same read-only table and call budget.
+    handleMessage,
     status: () => ({ ...state, port: listeningPort() }),
     port: listeningPort,
     /** One attempt to bind; `quiet` skips the log line (a retry of a failure that was already logged). */

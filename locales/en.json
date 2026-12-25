@@ -394,6 +394,7 @@
     "revoked_other": "Revoked {{count}} agent keys: running agents must be started again to read Sentry",
     "notifyTitle": "Sentry: agents cannot use the MCP server",
     "problem": {
+      "bridge": "The private MCP socket is unavailable. Check the permissions of the .orca-sentry-mcp directory in your home folder and restart the plugin.",
       "portBusy": "Port {{port}} is taken by another process (maybe a second copy of the plugin), so agents cannot reach Sentry. Close the other copy and restart Orca.",
       "listen": "The MCP server could not listen on 127.0.0.1:{{port}}, so agents cannot reach Sentry.",
       "noHook": "The plugin could not register the agent launch hook, so agents get no MCP access key. Update Orca."

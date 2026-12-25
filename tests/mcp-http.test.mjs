@@ -428,27 +428,19 @@ test('a busy port is reported as busy (not thrown) and logged once', async () =>
   }
 });
 
-test('the manifest url holds ${SENTRY_MCP_KEY}, the port is the code constant; hook, setting and no code or new capability', async () => {
+test('the manifest offers one stdio bridge, keeps terminal compatibility and needs no additional capabilities', async () => {
   const { MCP_PORT } = await import('../worker/mcp-http.mjs');
-  const { KEY_ENV } = await import('../worker/mcp-keys.mjs');
   const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'));
   assert.equal(MCP_PORT, 47651);
   const [entry] = manifest.contributes.mcpServers;
   assert.equal(manifest.contributes.mcpServers.length, 1);
-  assert.deepEqual(Object.keys(entry).sort(), ['name', 'url']);
-  const url = new URL(entry.url.replace('${SENTRY_MCP_KEY}', 'KEY'));
-  assert.equal(url.hostname, '127.0.0.1');
-  assert.equal(Number(url.port), MCP_PORT);
-  assert.equal(url.protocol, 'http:');
-  assert.ok(entry.url.endsWith(`/mcp/\${${KEY_ENV}}`));
-  assert.ok(
-    !/\$\{[^}]+\}/.test(entry.url.replace(/\/mcp\/\$\{SENTRY_MCP_KEY\}$/, '')),
-    'no placeholder in host or port',
-  );
+  assert.deepEqual(Object.keys(entry).sort(), ['args', 'command', 'name']);
+  assert.equal(entry.name, 'sentry');
+  assert.equal(entry.command, 'node');
+  assert.doesNotMatch(JSON.stringify(entry), /\$\{SENTRY_MCP_KEY\}/);
   assert.deepEqual(manifest.contributes.hooks, [{ event: 'agent.launch.before' }]);
   const setting = manifest.contributes.settings.find((s) => s.key === 'mcpAgents');
   assert.deepEqual([setting.type, setting.default], ['boolean', true]);
-  assert.ok(!JSON.stringify(manifest).includes('node -e'));
   assert.deepEqual(
     manifest.capabilities.map((c) => c.kind),
     [

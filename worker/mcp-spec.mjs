@@ -77,7 +77,7 @@ export const TOOLS = Object.freeze(
         'Read-only. Sentry issues linked to the Orca workspace this agent was launched in (the link is made in the Sentry plugin panel).',
       inputSchema: schema({ connection }),
     },
-  ].map((t) => Object.freeze(t)),
+  ].map((t) => Object.freeze({ ...t, annotations: { readOnlyHint: true, destructiveHint: false } })),
 );
 
 export const TOOL_NAMES = Object.freeze(TOOLS.map((t) => t.name));

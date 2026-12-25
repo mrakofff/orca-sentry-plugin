@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { STORAGE_KEY } from './connections.mjs';
 import { createMcpServer, MCP_PORT } from './mcp-http.mjs';
 import { createKeys, KEY_ENV } from './mcp-keys.mjs';
+import { createStdioBridge, stdioPath } from './mcp-stdio.mjs';
 import { createTools } from './mcp-tools.mjs';
 import { REQUESTS } from './protocol.mjs';
 
@@ -60,6 +61,8 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
   let changeTimer = null;
   let subscription = null;
   let settingSubscription = null;
+  let bridgeError = false;
+  let bridgeStart;
 
   // The setting is read from the host at most once per change (or per TTL without change events), not per request.
   let cached;
@@ -100,6 +103,13 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
     port,
     callTimeoutMs: options.callTimeoutMs,
   });
+  const bridge = createStdioBridge({
+    file: options.socketPath ?? stdioPath(),
+    orca,
+    keys,
+    enabled,
+    handleMessage: server.handleMessage,
+  });
 
   async function issueKey(event) {
     if (!(await enabled()) || server.status().error) {
@@ -127,7 +137,7 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
     hookReady = false;
   }
 
-  /** → { state: 'ok' | 'off' | 'problem', reason, params, dev }. reason: portBusy | listen | noHook. */
+  /** → { state: 'ok' | 'off' | 'problem', reason, params, dev }. reason: portBusy | listen | noHook | bridge. */
   async function status() {
     const dev = isDevCopy(root);
     if (!(await enabled())) {
@@ -139,6 +149,9 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
     }
     if (!hookReady) {
       return { state: 'problem', reason: 'noHook', params: {}, dev };
+    }
+    if (bridgeError) {
+      return { state: 'problem', reason: 'bridge', params: {}, dev };
     }
     return { state: 'ok', reason: null, params: {}, dev };
   }
@@ -185,8 +198,18 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
       return;
     }
     const res = await server.start({ quiet: attempt > 0 });
+    if (stopped) {
+      return;
+    }
     if (res.ok) {
       attempt = 0;
+      // Only the worker that owns the legacy port can publish the chat bridge.
+      bridgeStart = bridge.start().catch(async (e) => {
+        bridgeError = true;
+        log(`mcp: cannot start local transport (${e.code ?? 'private socket unavailable'})`);
+        await bridge.close();
+      });
+      await bridgeStart;
     } else if (res.code === 'busy' && !stopped) {
       const pauses = options.retryMs ?? RETRY_MS;
       retryTimer = setTimeout(startServer, pauses[Math.min(attempt, pauses.length - 1)]);
@@ -202,7 +225,7 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
     if (!(await enabled())) {
       await keys.clear();
     }
-    // Without the launch hook no agent can ever get a key, so an open port would only be a target: say so and stay closed.
+    // The launch hook and port keep existing terminal clients working.
     if (hookReady) {
       await startServer();
     } else {
@@ -212,7 +235,7 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
 
   handle(REQUESTS.mcpStatus, () => status());
   orca.commands?.register?.(REVOKE_COMMAND, async () => {
-    const count = await keys.clear();
+    const count = bridge.revoke() + (await keys.clear());
     return notifier.text.t('mcp.revoked', { count });
   });
 
@@ -223,6 +246,7 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
     }
     cached = undefined;
     if (!(await enabled())) {
+      bridge.revoke();
       await keys.clear();
     }
   });
@@ -233,13 +257,13 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
       changeTimer = setTimeout(run, CHANGE_DEBOUNCE_MS);
     }
   });
-  if (options.startDelayMs > 0) {
+  const ready = options.startDelayMs > 0 ? null : begin();
+  if (!ready) {
     timer = setTimeout(begin, options.startDelayMs);
-  } else {
-    void begin();
   }
 
   return {
+    ready,
     server,
     keys,
     tools,
@@ -255,7 +279,8 @@ export function registerMcp(orca, handle, { connections, issues, links, notifier
       subscription?.dispose?.();
       settingSubscription?.dispose?.();
       hook?.dispose?.();
-      return Promise.all([server.close(), keys.flush()]).then(() => {});
+      const closeBridge = Promise.resolve(bridgeStart).then(() => bridge.close());
+      return Promise.all([server.close(), closeBridge, keys.flush()]).then(() => {});
     },
   };
 }
