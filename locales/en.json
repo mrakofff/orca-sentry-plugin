@@ -344,6 +344,11 @@
     "name": "Worktree name",
     "nameHint": "Lowercase letters, digits and / _ . - only",
     "agent": "Agent",
+    "openIn": "Open in",
+    "chat": "Chat",
+    "terminal": "Terminal",
+    "chatFallback": "Chat was unavailable. Orca opened the agent in a terminal in {{name}}.",
+    "chatUnconfirmed": "Worktree {{name}} was created. Check whether the chat started and received the prompt before trying again.",
     "agents": {
       "claude": "Claude Code",
       "codex": "Codex",
@@ -427,6 +432,7 @@
     "fix_unavailable": "Orca does not allow this plugin to create workspaces and launch agents — check the plugin's permissions in Orca (or update Orca)",
     "fix_no_project": "The current workspace does not belong to a Git project — select a workspace of the repository to fix",
     "fix_failed": "Orca could not create the worktree",
+    "fix_chat_unavailable": "Chat is unavailable for this agent in the current workspace. Choose Terminal or another agent.",
     "fix_agent_failed": "The worktree was created and linked to the issue, but the agent did not start — open the worktree in Orca and start the agent there",
     "merge_not_found": "This proposal is no longer open — it was resolved, dismissed or the link was removed",
     "merge_no_repo": "The current workspace is not a local Git repository with a remote"

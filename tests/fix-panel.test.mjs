@@ -40,6 +40,7 @@ const DEFAULTS = {
   reason: null,
   agents: ['claude', 'codex', 'none'],
   agent: 'claude',
+  chatAgents: ['claude', 'codex'],
   name: 'sentry/web-1a',
   prompt: 'DEFAULT PROMPT',
 };
@@ -57,6 +58,7 @@ function setup(handlers = {}) {
   const all = {
     [REQ.fixCheck]: () => OK,
     [REQ.fixDefaults]: () => DEFAULTS,
+    [REQ.fixSetSurface]: (input) => input,
     [REQ.linksList]: () => ({ items: [], current: 'ws-new' }),
     ...handlers,
   };
@@ -92,18 +94,32 @@ const toastTexts = () => toastsEl.children.map((t) => t.querySelector('.grow').t
 const findAll = (node, pred) => [...(pred(node) ? [node] : []), ...node.children.flatMap((c) => findAll(c, pred))];
 const overlays = () => doc.body.querySelectorAll('.overlay');
 
-/** Fields of the open form by element order: name (input), agent (select), prompt (textarea); `submit` runs the Start button. */
+/** The fake DOM does not toggle grouped radio buttons or bubble change events. */
 function form() {
   const overlay = overlays()[0];
   const root = overlay.children[0];
   const [name] = findAll(root, (n) => n.tag === 'input');
   const [agent] = findAll(root, (n) => n.tag === 'select');
+  const [chat, terminal] = findAll(root, (n) => n.attrs?.type === 'radio');
   const [prompt] = findAll(root, (n) => n.tag === 'textarea');
   const buttons = findAll(root, (n) => n.tag === 'button');
   return {
     root,
     name,
     agent,
+    chat,
+    terminal,
+    selectAgent(value) {
+      agent.value = value;
+      agent.emit('change');
+      root.emit('change');
+    },
+    selectSurface(radio) {
+      chat.checked = radio === chat;
+      terminal.checked = radio === terminal;
+      radio.emit('change');
+      root.emit('change');
+    },
     prompt,
     buttons,
     status: overlay.querySelector('.dialog-status'),
@@ -169,7 +185,7 @@ test('FixButton: a failed check keeps the button off and the rest of the card al
   main.clear();
 });
 
-test('opening the form re-checks, shows name / agent / full prompt, and sends nothing until Start', async () => {
+test('opening the form selects Chat by default and never launches until Start', async () => {
   reset();
   const { ctx, of } = setup();
   await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
@@ -179,11 +195,44 @@ test('opening the form re-checks, shows name / agent / full prompt, and sends no
   assert.equal(f.name.attrs.value, 'sentry/web-1a');
   assert.equal(f.prompt.children[0].text, 'DEFAULT PROMPT', 'the prompt is shown in an editable textarea');
   assert.equal(f.agent.children.length, 3, 'Claude Code / Codex / none');
+  assert.equal(f.terminal.checked, false);
+  assert.equal(f.chat.checked, true);
+  assert.equal(f.chat.disabled, false);
+  assert.deepEqual(of(REQ.fixSetSurface), []);
   await tick();
   assert.deepEqual(of(REQ.fixStart), [], 'no launch without Start');
   closeForm();
   await tick();
   assert.deepEqual(of(REQ.fixStart), [], 'Cancel does not launch either');
+});
+
+test('manual changes are remembered on cancel, including switching back to Chat', async () => {
+  reset();
+  let preferredSurface;
+  const { ctx, of } = setup({
+    [REQ.fixDefaults]: () => ({ ...DEFAULTS, preferredSurface }),
+    [REQ.fixSetSurface]: ({ surface }) => {
+      preferredSurface = surface;
+    },
+  });
+  const open = () => openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
+  await open();
+  let f = form();
+  f.selectSurface(f.terminal);
+  closeForm();
+  await open();
+  f = form();
+  assert.equal(f.terminal.checked, true);
+  f.selectSurface(f.chat);
+  closeForm();
+  await open();
+  assert.equal(form().chat.checked, true);
+  assert.deepEqual(
+    of(REQ.fixSetSurface).map(([, data]) => data),
+    [{ surface: 'terminal' }, { surface: 'chat' }],
+  );
+  assert.deepEqual(of(REQ.fixStart), []);
+  closeForm();
 });
 
 test('Start sends exactly what the form holds (trimmed name, edited prompt), then a toast and a links re-read', async () => {
@@ -194,12 +243,20 @@ test('Start sends exactly what the form holds (trimmed name, edited prompt), the
   await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
   const f = form();
   fill(f, { name: '  fix/mine  ', agent: 'codex', prompt: 'my edited prompt' });
+  f.selectSurface(f.terminal);
   f.submit();
   await tick();
   assert.deepEqual(of(REQ.fixStart), [
     [
       REQ.fixStart,
-      { connectionId: 'c1', issueId: '10', name: 'fix/mine', agent: 'codex', prompt: 'my edited prompt' },
+      {
+        connectionId: 'c1',
+        issueId: '10',
+        name: 'fix/mine',
+        agent: 'codex',
+        surface: 'terminal',
+        prompt: 'my edited prompt',
+      },
       120000,
     ],
   ]);
@@ -210,12 +267,64 @@ test('Start sends exactly what the form holds (trimmed name, edited prompt), the
   assert.deepEqual(query.get(keys.links('c1')), { items: [], current: 'ws-new' });
 });
 
-test('no agent: the prompt is not sent', async () => {
+test('switching agents offers only supported surfaces and preserves the prompt and chat preference', async () => {
+  reset();
+  const { ctx, of } = setup({
+    [REQ.fixDefaults]: () => ({ ...DEFAULTS, chatAgents: ['claude'] }),
+    [REQ.fixStart]: () => ({ workspaceId: 'w', name: 'n', agent: 'claude', surface: 'chat', linked: true }),
+  });
+  await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
+  const f = form();
+  fill(f, { prompt: 'draft' });
+  f.selectAgent('codex');
+  assert.equal(f.chat.disabled, true);
+  assert.equal(f.terminal.checked, true);
+  f.selectAgent('none');
+  assert.equal(f.root.querySelector('.surface-row').parent.hidden, true);
+  assert.equal(f.prompt.parent.hidden, true);
+  f.selectAgent('claude');
+  assert.equal(f.root.querySelector('.surface-row').parent.hidden, false);
+  assert.equal(f.prompt.parent.hidden, false);
+  assert.equal(f.chat.disabled, false);
+  assert.equal(f.chat.checked, true);
+  assert.deepEqual(of(REQ.fixStart), []);
+  assert.deepEqual(of(REQ.fixSetSurface), [], 'automatic fallbacks leave the preference untouched');
+  f.submit();
+  await tick();
+  assert.equal(of(REQ.fixStart)[0][1].surface, 'chat');
+  assert.equal(of(REQ.fixStart)[0][1].prompt, 'draft');
+  assert.deepEqual(toastTexts(), ['fix.started']);
+});
+
+test('an unconfirmed chat or terminal fallback warns once and refreshes links without retrying', async () => {
+  for (const [surface, message] of [
+    [null, 'fix.chatUnconfirmed'],
+    ['terminal', 'fix.chatFallback'],
+  ]) {
+    reset();
+    const { ctx, of } = setup({
+      [REQ.fixStart]: () => ({ workspaceId: 'w', name: 'n', agent: 'claude', surface, linked: true }),
+    });
+    await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
+    const f = form();
+    fill(f);
+    f.submit();
+    await tick();
+    assert.equal(overlays().length, 0);
+    assert.equal(of(REQ.fixStart).length, 1);
+    assert.equal(of(REQ.linksList).length, 1);
+    assert.deepEqual(toastTexts(), [message]);
+    assert.ok(toastsEl.children[0].cls.includes('warn'));
+  }
+});
+
+test('no agent: the prompt and surface are not sent', async () => {
   reset();
   const { ctx, of } = setup({ [REQ.fixStart]: () => ({ workspaceId: 'w', name: 'n', agent: null, linked: true }) });
   await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
   const f = form();
-  fill(f, { agent: 'none' });
+  fill(f);
+  f.selectAgent('none');
   f.submit();
   await tick();
   assert.deepEqual(of(REQ.fixStart)[0][1], { connectionId: 'c1', issueId: '10', name: 'sentry/web-1a', agent: 'none' });
@@ -223,7 +332,9 @@ test('no agent: the prompt is not sent', async () => {
 
 test('a link that was not saved is a warning toast, not a failure', async () => {
   reset();
-  const { ctx } = setup({ [REQ.fixStart]: () => ({ workspaceId: 'w', name: 'n', agent: 'claude', linked: false }) });
+  const { ctx } = setup({
+    [REQ.fixStart]: () => ({ workspaceId: 'w', name: 'n', agent: 'claude', surface: 'chat', linked: false }),
+  });
   await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
   const f = form();
   fill(f);
@@ -444,7 +555,8 @@ test('a second Start for the same issue while one is running is refused, not sen
     release = r;
   });
   const { ctx, of } = setup({
-    [REQ.fixStart]: () => gate.then(() => ({ workspaceId: 'w', name: 'n', agent: 'claude', linked: true })),
+    [REQ.fixStart]: () =>
+      gate.then(() => ({ workspaceId: 'w', name: 'n', agent: 'claude', surface: 'chat', linked: true })),
   });
   await openFixForm(ctx, { issue: ISSUE, connectionId: 'c1' });
   const f = form();

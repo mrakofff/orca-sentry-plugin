@@ -50,7 +50,8 @@ const isTopOverlay = (o) => {
 
 /**
  * fields: [{ key, label, value, placeholder, hint, rows (textarea), type: 'text'|'password'|'textarea'|'select'|'check', options: [[value, label]],
- * onInput(value, status) }] -> values or null. actions: [{ label, run(values, status) }] are extra buttons on the left;
+ * onInput(value, status), visibleWhen(values) }] -> values or null. Custom fields supply { key, element, get value() }.
+ * actions: [{ label, run(values, status) }] are extra buttons on the left;
  * enterSubmits: false — Enter in an input/select does not submit. submit(values, status) is async: if it throws, the error goes to the status block and the dialog stays open; otherwise its result.
  */
 export function dialog({
@@ -157,6 +158,11 @@ export function dialog({
       message && h('p', null, message),
     );
     for (const f of fields) {
+      if (f.element) {
+        form.append(f.element);
+        inputs[f.key] = f;
+        continue;
+      }
       let el;
       if (f.type === 'check') {
         el = h('input', { type: 'checkbox', checked: !!f.value });
@@ -165,7 +171,7 @@ export function dialog({
         if (f.type === 'select') {
           el = h(
             'select',
-            null,
+            { 'aria-label': f.label },
             f.options.map(([v, l]) => h('option', { value: v, selected: v === f.value }, l)),
           );
         } else if (f.type === 'textarea') {
@@ -179,12 +185,24 @@ export function dialog({
             autocomplete: 'off',
           });
         }
-        form.append(
-          h('div', { class: 'field' }, h('label', null, f.label), el, f.hint && h('div', { class: 'hint' }, f.hint)),
+        const field = h(
+          'div',
+          { class: 'field' },
+          h('label', null, f.label),
+          el,
+          f.hint && h('div', { class: 'hint' }, f.hint),
         );
+        form.append(field);
+        if (f.visibleWhen) {
+          const sync = () => {
+            field.hidden = !f.visibleWhen(values());
+          };
+          form.addEventListener('change', sync);
+          sync();
+        }
       }
       if (f.onInput) {
-        el.addEventListener('input', () => f.onInput(el.value, status));
+        el.addEventListener(f.type === 'select' ? 'change' : 'input', () => f.onInput(el.value, status));
       }
       inputs[f.key] = el;
     }

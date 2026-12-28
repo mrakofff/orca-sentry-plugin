@@ -65,6 +65,52 @@ const publishCheck = (ctx, { available, reason, maybeDenied }) =>
     maybeDenied: !!maybeDenied,
   });
 
+function surfacePicker(ctx, { agent, chatAgents = [], preferredSurface }) {
+  const label = t('fix.openIn');
+  const chat = h('input', { type: 'radio', name: 'surface', value: 'chat' });
+  const terminal = h('input', { type: 'radio', name: 'surface', value: 'terminal' });
+  const hint = h('div', { class: 'hint' }, t('error.fix_chat_unavailable'));
+  const element = h(
+    'div',
+    { class: 'field' },
+    h(
+      'div',
+      { class: 'surface-row' },
+      h('span', null, label),
+      h(
+        'div',
+        { class: 'surface-picker', role: 'radiogroup', 'aria-label': label },
+        h('label', null, chat, h('span', null, icon('chat'), t('fix.chat'))),
+        h('label', null, terminal, h('span', null, icon('terminal'), t('fix.terminal'))),
+      ),
+    ),
+    hint,
+  );
+  let preferred = preferredSurface === 'terminal' ? 'terminal' : 'chat';
+  const sync = (value) => {
+    element.hidden = value === 'none';
+    chat.disabled = !chatAgents.includes(value);
+    hint.hidden = !chat.disabled;
+    chat.checked = !chat.disabled && preferred === 'chat';
+    terminal.checked = !chat.checked;
+  };
+  const remember = () => {
+    preferred = chat.checked ? 'chat' : 'terminal';
+    ctx.request(REQ.fixSetSurface, { surface: preferred }).catch(() => {});
+  };
+  chat.addEventListener('change', remember);
+  terminal.addEventListener('change', remember);
+  sync(agent);
+  return {
+    key: 'surface',
+    element,
+    sync,
+    get value() {
+      return chat.checked ? 'chat' : 'terminal';
+    },
+  };
+}
+
 /**
  * Click on "Fix in worktree": ask the worker for the defaults (this re-checks the permission), show the form with the name,
  * the agent and the full prompt (all editable), and launch only on its Start button. issue: the card's issue.
@@ -92,6 +138,7 @@ export async function openFixForm(ctx, { issue, connectionId }) {
     return;
   }
   let gone = false;
+  const surface = surfacePicker(ctx, d);
   dialog({
     title: t('fix.title', { id: issue.shortId }),
     message: t('fix.intro'),
@@ -102,9 +149,19 @@ export async function openFixForm(ctx, { issue, connectionId }) {
         type: 'select',
         label: t('fix.agent'),
         value: d.agent,
+        onInput: surface.sync,
         options: d.agents.map((id) => [id, t(`fix.agents.${id}`)]),
       },
-      { key: 'prompt', type: 'textarea', rows: 12, label: t('fix.prompt'), value: d.prompt, hint: t('fix.promptHint') },
+      surface,
+      {
+        key: 'prompt',
+        type: 'textarea',
+        rows: 12,
+        label: t('fix.prompt'),
+        value: d.prompt,
+        hint: t('fix.promptHint'),
+        visibleWhen: ({ agent }) => agent !== 'none',
+      },
     ],
     ok: t('fix.start'),
     // Launch only by a click on Start: Enter in the name field must not submit (Enter in the prompt is a line break).
@@ -128,13 +185,19 @@ async function launch(ctx, { issue, connectionId, values, status, isGone }) {
     const input = { connectionId, issueId: issue.id, name: values.name.trim(), agent: values.agent };
     // The prompt is the user's text from the form, sent as typed; without an agent there is nothing to send it to.
     if (values.agent !== 'none') {
+      input.surface = values.surface;
       input.prompt = values.prompt;
     }
     const res = await ctx.request(REQ.fixStart, input, timeoutOf(REQ.fixStart));
-    toast(
-      res.linked ? t('fix.started', { name: res.name }) : t('fix.startedNoLink', { name: res.name }),
-      res.linked ? 'ok' : 'warn',
-    );
+    const name = { name: res.name };
+    if (input.surface === 'chat' && res.surface !== 'chat') {
+      toast(t(res.surface === 'terminal' ? 'fix.chatFallback' : 'fix.chatUnconfirmed', name), 'warn', 9000);
+    } else if (res.linked) {
+      toast(t('fix.started', name));
+    }
+    if (!res.linked) {
+      toast(t('fix.startedNoLink', name), 'warn');
+    }
     // The new workspace is focused by Orca: re-read the links so the issue shows as linked there.
     ctx.query.fetch(keys.links(connectionId), { staleTime: 0 }).catch(() => {});
     return res;
