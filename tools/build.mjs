@@ -30,6 +30,7 @@ export const MODULES = [
   'core/transport.js',
   'core/queries.js',
   'core/conn.js',
+  'core/fix-prompt.js',
   'core/external.js',
   'core/theme.js',
   'core/router.js',

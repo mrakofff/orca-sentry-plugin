@@ -2,6 +2,7 @@ import { t } from '../i18n.js';
 import { Component } from '../../kit/panel/component.js';
 import { h, icon } from '../core/dom.js';
 import { pickConn, pinTo, settleConn } from '../core/conn.js';
+import { DEFAULT_FIX_PROMPT } from '../core/fix-prompt.js';
 import { confirmBox, dialog, menu } from '../core/overlays.js';
 import { CONNECTIONS_OPTS, MCP_OPTS, keys } from '../core/queries.js';
 import { scopeBadge, scopeHelp, warningLines, warningText } from '../core/scopes.js';
@@ -219,6 +220,7 @@ export class ConnectionsScreen extends Component {
   /** The "add / edit" form: "Test" and "Save" are the test and save mutations; the error stays in the dialog status. */
   async edit(conn) {
     const isNew = !conn;
+    const template = conn?.fixPromptTemplate ?? DEFAULT_FIX_PROMPT;
     const input = (v) => ({ id: conn?.id, name: v.name, url: v.url, org: v.org, token: v.token.trim() || undefined });
     const saved = await dialog({
       title: isNew ? t('connections.newTitle') : t('connections.editTitle'),
@@ -247,6 +249,15 @@ export class ConnectionsScreen extends Component {
             }
           },
         },
+        {
+          key: 'fixPromptTemplate',
+          type: 'textarea',
+          rows: 6,
+          label: t('connections.fixPrompt'),
+          value: template,
+          reset: { label: t('connections.resetPrompt'), value: DEFAULT_FIX_PROMPT },
+          hint: t('connections.fixPromptHint'),
+        },
       ],
       actions: [
         {
@@ -257,7 +268,11 @@ export class ConnectionsScreen extends Component {
           },
         },
       ],
-      submit: (v) => this.save(input(v)),
+      submit: (v) =>
+        this.save({
+          ...input(v),
+          ...(v.fixPromptTemplate !== template ? { fixPromptTemplate: v.fixPromptTemplate } : {}),
+        }),
     });
     if (saved) {
       this.ctx.overlays.toast(isNew ? t('toast.connectionAdded') : t('toast.connectionSaved'));
@@ -268,7 +283,7 @@ export class ConnectionsScreen extends Component {
     }
   }
 
-  /** connections.save: input { id?, name, url, org, token? } — the token is here only for the duration of the call (secret mutation). */
+  /** connections.save: input { id?, name, url, org, token?, fixPromptTemplate? }. */
   save(input) {
     return send(this.ctx.query, SAVE(), input);
   }

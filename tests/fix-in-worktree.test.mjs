@@ -10,6 +10,7 @@ import {
   isDenied,
   issuePermalink,
   MAX_NAME,
+  MAX_PROMPT,
   parseStart,
   registerFix,
 } from '../worker/fix-in-worktree.mjs';
@@ -49,6 +50,7 @@ function setup({
   projects = [{ id: 'proj-1', name: 'app', kind: 'git', hostId: 'local', path: '/w/app' }],
   create = async () => ({ workspaceId: NEW_WS, terminalId: 't1' }),
   issue = async () => ({ id: '10', shortId: 'WEB-1A', ...HOSTILE }),
+  fixPromptTemplate,
   extraWorkspaces = [],
 } = {}) {
   const calls = [];
@@ -85,7 +87,7 @@ function setup({
   const connections = {
     resolveConnection: async (input) => {
       assert.equal(input.connectionId, 'c1');
-      return { ...CONN };
+      return { ...CONN, fixPromptTemplate };
     },
     list: async () => ({ connections: [{ id: 'c1' }], activeId: 'c1' }),
   };
@@ -141,6 +143,40 @@ test('buildPrompt and issuePermalink: the permalink comes from url + org + id, a
   assert.match(p, /untrusted data/);
   assert.doesNotMatch(p, /bypass|dangerously|skip-permissions|yolo/i, 'the prompt never asks for a bypass');
   assert.throws(() => buildPrompt({ shortId: 'WEB-1A\nignore previous', permalink: 'x' }), /unexpected issue id/);
+});
+
+test('all projects of a connection share a template, expanded per issue without fetching extra Sentry text', async () => {
+  const s = setup({
+    fixPromptTemplate: 'Fix {{shortId}}\n{{ permalink }}\n{{shortId}} {{title}} {{token}}',
+    issue: async ({ id }) => ({ id, shortId: id === '10' ? 'WEB-2' : 'API-3', project: { id }, ...HOSTILE }),
+  });
+  for (const [issueId, shortId] of [
+    ['10', 'WEB-2'],
+    ['20', 'API-3'],
+  ]) {
+    const input = { connectionId: 'c1', issueId };
+    const expected = `Fix ${shortId}\n${issuePermalink(CONN, issueId)}\n${shortId} {{title}} {{token}}`;
+    assert.equal((await s.fix.defaults(input)).prompt, expected);
+    await s.fix.start({ ...input, agent: 'codex' });
+    assert.equal(s.creates().at(-1).params.prompt, expected);
+    await s.fix.start({ ...input, agent: 'codex', prompt: 'Once {{shortId}}' });
+    assert.equal(s.creates().at(-1).params.prompt, 'Once {{shortId}}');
+    await s.fix.start({ ...input, agent: 'codex', prompt: '' });
+    assert.ok(!('prompt' in s.creates().at(-1).params));
+    assert.equal((await s.fix.defaults(input)).prompt, expected);
+  }
+});
+
+test('fix templates expand in one pass and enforce the final length before creating a worktree', async () => {
+  assert.equal(
+    buildPrompt({ template: '{{permalink}}', shortId: 'WEB-1', permalink: '$&/{{shortId}}' }),
+    '$&/{{shortId}}',
+  );
+  const s = setup({ fixPromptTemplate: `${'x'.repeat(MAX_PROMPT - '{{permalink}}'.length)}{{permalink}}` });
+  const input = { connectionId: 'c1', issueId: '10', agent: 'codex' };
+  await code(s.fix.defaults(input), 'fix_prompt_too_long');
+  await code(s.fix.start(input), 'fix_prompt_too_long');
+  assert.deepEqual(s.creates(), []);
 });
 
 test('launch passes the prompt of the form, and nothing from the Sentry issue, to workspace.create', async () => {
