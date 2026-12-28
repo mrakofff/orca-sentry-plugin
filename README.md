@@ -138,9 +138,16 @@ The plugin runs as a `trusted-worker` and requests eight capabilities. Orca asks
 
 ### Permissions for “Fix in worktree”
 
-The **Fix in worktree** button on the issue card opens a form (worktree name, agent, prompt) and, only when you press
-**Start**, asks Orca to create a worktree in the project of the current workspace and start the agent there. That needs
-`workspace:create` and `agent:launch`. Safety rules the plugin keeps:
+Click **Fix in worktree** on an issue card to choose a worktree name, agent and prompt. Under **Open in**, select
+**Chat** or **Terminal**. Chat is selected the first time it is available. The sidebar and full-screen tab remember
+your last choice, even if you cancel. An automatic switch to Terminal leaves your preference intact.
+Choose **No agent** to hide the prompt and session options and create just the worktree.
+
+**Start** creates a worktree in the current project and starts the selected agent there. This requires
+`workspace:create` and `agent:launch`. On local OrcaX hosts that support Chat, the plugin checks both permissions,
+creates the worktree through Orca, then runs the bundled `agent launch --surface chat` command with the new
+workspace ID. The prompt is a command-line argument, so keep secrets out of it. If OrcaX opens a terminal instead
+or cannot confirm delivery, the plugin warns you. Check the new worktree before sending the prompt again.
 
 - **Nothing starts on its own.** The form shows the full prompt and you can edit everything before Start.
 - **The default prompt holds no Sentry text** — only fixed instructions, the issue's short id (like `WEB-1A`) and a link built
@@ -151,13 +158,13 @@ The **Fix in worktree** button on the issue card opens a form (worktree name, ag
 - **What the plugin cannot control**: the agent starts with *your* settings for that agent in Orca — if you turned its
   confirmations off there, the plugin does not change that. The project's setup script runs as the project's settings say,
   as for any worktree created in Orca. Review the prompt before pressing Start.
-- **Nothing is written to Sentry**; the plugin only remembers locally which worktree belongs to the issue.
+- **Nothing is written to Sentry.** The plugin stores the worktree link and your Chat or Terminal preference locally.
 - Workspaces on another host (SSH) are refused.
 
 **If the permissions are not granted** (Orca approves capabilities all at once, on install or update, and has no optional ones),
 the rest of the plugin keeps working as before. The plugin can only tell for sure whether Orca offers the method (an older Orca:
-the button stays disabled with a “needs a newer Orca” hint); the list of granted permissions it sees is only informational, so
-a possibly missing permission just changes the button's hint. The real answer is Orca's refusal of the launch: you then get one
+the button stays disabled with a “needs a newer Orca” hint). If a permission appears to be missing, the plugin changes the
+button's hint and disables Chat. Orca checks permissions on each worktree or terminal request. If it refuses, you get one
 message, the form closes, the button turns off and nothing is retried automatically. The check is repeated whenever the card
 is drawn, the panel gets focus (at most every 15 seconds) or you open the form, so permissions approved later are picked up
 without restarting the panel; pressing Start again is always a fresh attempt. If the agent fails to start after the worktree

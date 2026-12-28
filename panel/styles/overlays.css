@@ -100,6 +100,9 @@
   flex-direction: column;
   gap: 4px;
 
+  &[hidden] {
+    display: none;
+  }
   & label {
     color: var(--t2);
   }
@@ -119,6 +122,62 @@
   & textarea {
     min-height: 72px;
     resize: vertical;
+  }
+}
+.surface-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  color: var(--t2);
+  font-size: 12px;
+}
+.surface-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(208px, 100%);
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+
+  & label {
+    position: relative;
+  }
+  & input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  & span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 28px;
+    border: 1px solid transparent;
+    border-radius: var(--r-xs);
+    font-weight: 500;
+  }
+  & input:enabled:not(:checked):hover + span {
+    color: var(--t1);
+    background: var(--hover);
+  }
+  & input:checked + span {
+    color: var(--t1);
+    border-color: var(--line-hi);
+    background: var(--card-hi);
+  }
+  & input:focus-visible + span {
+    box-shadow: var(--focus);
+  }
+  & input:disabled {
+    cursor: default;
+  }
+  & input:disabled + span {
+    color: var(--t3);
   }
 }
 .scope-help {

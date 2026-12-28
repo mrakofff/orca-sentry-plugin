@@ -41,21 +41,26 @@ const memoryStorage = () => {
 const denied = (code = 'capability_denied', message = 'plugin lacks workspace:create') =>
   Object.assign(new Error(message), { code });
 
+const chatAgents = async () => ['claude', 'codex'];
+
 function setup({
   has = () => true,
+  storage = memoryStorage(),
   granted = ['workspace:create', 'agent:launch', 'workspace:read'],
   hostId = 'local',
   projectId = 'proj-1',
   projects = [{ id: 'proj-1', name: 'app', kind: 'git', hostId: 'local', path: '/w/app' }],
   create = async () => ({ workspaceId: NEW_WS, terminalId: 't1' }),
   issue = async () => ({ id: '10', shortId: 'WEB-1A', ...HOSTILE }),
+  listChatAgents = chatAgents,
+  openChat = () => assert.fail('unexpected chat launch'),
   extraWorkspaces = [],
 } = {}) {
   const calls = [];
   const logs = [];
   const orca = {
     grantedCapabilities: granted,
-    storage: memoryStorage(),
+    storage,
     log: (m) => logs.push(m),
     host: {
       has,
@@ -97,7 +102,7 @@ function setup({
     },
   };
   const links = createLinks(orca, { now: () => 5 });
-  const fix = createFix(orca, connections, { issues, links });
+  const fix = createFix(orca, connections, { issues, links, listChatAgents, openChat });
   const creates = () => calls.filter((c) => c.method === 'workspace.create');
   return { orca, fix, links, calls, creates, logs, issueCalls, connections, issues };
 }
@@ -114,6 +119,8 @@ test('default prompt: fixed text + short id + a permalink built from the connect
   assert.equal(d.available, true);
   assert.equal(d.name, 'sentry/web-1a');
   assert.equal(d.agent, 'claude');
+  assert.equal(d.preferredSurface, 'chat');
+  assert.deepEqual(d.chatAgents, ['claude', 'codex']);
   assert.deepEqual(d.agents, ['claude', 'codex', 'none']);
   assert.ok(d.prompt.includes('WEB-1A'));
   assert.ok(d.prompt.includes('https://sentry.example/organizations/acme/issues/10/'));
@@ -168,6 +175,7 @@ test('what the user typed is theirs: an edited name and prompt are passed as typ
     issueId: '10',
     name: 'fix/null-deref',
     agent: 'codex',
+    surface: 'terminal',
     prompt: 'my own text',
   });
   assert.deepEqual(s.creates()[0].params, {
@@ -179,6 +187,69 @@ test('what the user typed is theirs: an edited name and prompt are passed as typ
   });
   await s.fix.start({ connectionId: 'c1', issueId: '10', name: 'fix/two', agent: 'claude', prompt: '' });
   assert.ok(!('prompt' in s.creates()[1].params));
+});
+
+test('chat launches once in the linked workspace with the chosen agent and edited prompt', async () => {
+  const launches = [];
+  const s = setup({
+    create: async () => ({ workspaceId: NEW_WS }),
+    openChat: async (input) => {
+      launches.push(input);
+      assert.equal((await s.links.list({ connectionId: 'c1' })).items[0].workspaceId, NEW_WS);
+      return 'chat';
+    },
+  });
+  const input = { connectionId: 'c1', issueId: '10' };
+  const d = await s.fix.defaults(input);
+  assert.deepEqual(launches, []);
+  const result = await s.fix.start({ ...input, agent: 'codex', surface: 'chat', prompt: 'my prompt' });
+  assert.deepEqual(
+    s.creates().map((c) => c.params),
+    [{ projectId: 'proj-1', name: d.name, open: true }],
+  );
+  assert.deepEqual(launches, [{ workspaceId: NEW_WS, agent: 'codex', prompt: 'my prompt' }]);
+  assert.deepEqual(result, { workspaceId: NEW_WS, name: d.name, agent: 'codex', linked: true, surface: 'chat' });
+});
+
+test('a chat fallback or missing receipt keeps the new worktree linked without a second launch', async () => {
+  for (const surface of ['terminal', null]) {
+    const launches = [];
+    const s = setup({
+      openChat: async (input) => {
+        launches.push(input);
+        return surface;
+      },
+    });
+    const result = await s.fix.start({ connectionId: 'c1', issueId: '10', agent: 'claude', surface: 'chat' });
+    assert.equal(result.surface, surface);
+    assert.equal(result.linked, true);
+    assert.equal(s.creates().length, 1);
+    assert.deepEqual(
+      launches.map((c) => c.prompt),
+      [buildPrompt({ shortId: 'WEB-1A', permalink: issuePermalink(CONN, '10') })],
+    );
+  }
+});
+
+test('chat rechecks grants, agent support and availability before creating a workspace', async () => {
+  const input = { connectionId: 'c1', issueId: '10', agent: 'codex', surface: 'chat' };
+  for (const granted of [[], ['workspace:create'], ['agent:launch']]) {
+    const s = setup({ granted });
+    assert.deepEqual((await s.fix.defaults(input)).chatAgents, []);
+    await code(s.fix.start(input), 'fix_unavailable');
+    assert.deepEqual(s.creates(), []);
+  }
+  const s = setup({ listChatAgents: async () => ['claude'] });
+  assert.deepEqual((await s.fix.defaults(input)).chatAgents, ['claude']);
+  await code(s.fix.start(input), 'fix_chat_unavailable');
+  assert.deepEqual(s.creates(), []);
+  const failed = setup({
+    create: async () => {
+      throw denied();
+    },
+  });
+  await code(failed.fix.start(input), 'fix_unavailable');
+  assert.equal(failed.creates().length, 1);
 });
 
 test('agent none: only the worktree is created — no agent and no prompt reach the host', async () => {
@@ -312,6 +383,10 @@ test('input is validated before any host or Sentry call; unknown options (a bypa
     { connectionId: 'c1', issueId: '' },
     { connectionId: 'c1', issueId: 'WEB-1' },
     { connectionId: 'c1', issueId: '10', agent: 'rm' },
+    { ...base, agent: 'codex', surface: 'auto' },
+    { ...base, agent: 'codex', surface: ['chat'] },
+    { ...base, agent: 'codex', surface: 'chat --setup skip' },
+    { ...base, agent: 'codex', surface: 'chat', prompt: 'broken\0prompt' },
     { connectionId: 'c1', issueId: '10', agent: 'claude --dangerously-skip-permissions' },
     { connectionId: 'c1', issueId: '10', agent: 'constructor' },
     { connectionId: 'c1', issueId: '10', prompt: 42 },
@@ -325,17 +400,75 @@ test('input is validated before any host or Sentry call; unknown options (a bypa
   assert.deepEqual([...AGENTS], ['claude', 'codex']);
 });
 
-test('nothing launches without fix.start: check and defaults never call workspace.create', async () => {
+test('the last manual surface survives a worker restart and is shared across issues', async () => {
+  const storage = memoryStorage();
+  const input = { connectionId: 'c1', issueId: '10' };
+  const first = setup({ storage });
+  await first.fix.setSurface({ surface: 'terminal' });
+  const next = setup({ storage });
+  assert.equal((await next.fix.defaults({ ...input, issueId: '11' })).preferredSurface, 'terminal');
+  await next.fix.setSurface({ surface: 'chat' });
+  const limited = setup({ storage, listChatAgents: async () => [] });
+  await limited.fix.start({ ...input, agent: 'claude', surface: 'terminal' });
+  await limited.fix.start({ ...input, agent: 'none' });
+  assert.equal((await setup({ storage }).fix.defaults(input)).preferredSurface, 'chat');
+});
+
+test('invalid choices are rejected and preference storage failures do not block the form', async () => {
+  const input = { connectionId: 'c1', issueId: '10' };
+  const failed = async () => {
+    throw new Error('storage unavailable');
+  };
+  const s = setup({ storage: { get: failed, set: failed } });
+  assert.equal((await s.fix.defaults(input)).preferredSurface, 'chat');
+  await s.fix.setSurface({ surface: 'terminal' });
+  for (const surface of [undefined, 'unknown', ['chat']]) {
+    await code(s.fix.setSurface({ surface }), 'invalid_params');
+  }
+  assert.equal((await s.fix.defaults(input)).preferredSurface, 'terminal');
+  assert.deepEqual(s.creates(), []);
+});
+
+test('quick surface changes are saved in order, even while the first write is pending', async () => {
+  const writes = [];
+  const { promise, resolve } = Promise.withResolvers();
+  const storage = {
+    set: async (_, surface) => {
+      if (surface === 'terminal') {
+        await promise;
+      }
+      writes.push(surface);
+    },
+  };
+  const s = setup({ storage });
+  const first = s.fix.setSurface({ surface: 'terminal' });
+  const last = s.fix.setSurface({ surface: 'chat' });
+  await Promise.resolve();
+  resolve();
+  await Promise.all([first, last]);
+  assert.deepEqual(writes, ['terminal', 'chat']);
+});
+
+test('nothing launches without fix.start: check, preferences and defaults never call workspace.create', async () => {
   const s = setup();
   s.fix.availability();
   await s.fix.defaults({ connectionId: 'c1', issueId: '10' });
   await s.fix.defaults({ connectionId: 'c1', issueId: '10' });
   assert.equal(s.creates().length, 0);
   const handlers = {};
-  registerFix(s.orca, (name, fn) => (handlers[name] = fn), s.connections, { issues: s.issues, links: s.links });
-  assert.deepEqual(Object.keys(handlers).sort(), [REQUESTS.fixCheck, REQUESTS.fixDefaults, REQUESTS.fixStart].sort());
+  registerFix(s.orca, (name, fn) => (handlers[name] = fn), s.connections, {
+    issues: s.issues,
+    links: s.links,
+    listChatAgents: chatAgents,
+  });
+  assert.deepEqual(
+    Object.keys(handlers).sort(),
+    [REQUESTS.fixCheck, REQUESTS.fixDefaults, REQUESTS.fixSetSurface, REQUESTS.fixStart].sort(),
+  );
   assert.deepEqual(handlers[REQUESTS.fixCheck](), { available: true, reason: null, maybeDenied: false });
-  await handlers[REQUESTS.fixDefaults]({ connectionId: 'c1', issueId: '10' });
+  await handlers[REQUESTS.fixSetSurface]({ surface: 'terminal' });
+  const defaults = await handlers[REQUESTS.fixDefaults]({ connectionId: 'c1', issueId: '10' });
+  assert.equal(defaults.preferredSurface, 'terminal');
   assert.equal(s.creates().length, 0, 'only the fix.start handler creates a workspace');
   await handlers[REQUESTS.fixStart]({ connectionId: 'c1', issueId: '10' });
   assert.equal(s.creates().length, 1);
@@ -519,7 +652,7 @@ test('a Sentry failure stops the launch before workspace.create', async () => {
 });
 
 test('error codes of the feature are registered for translation', () => {
-  for (const c of ['fix_unavailable', 'fix_no_project', 'fix_failed', 'fix_agent_failed']) {
+  for (const c of ['fix_unavailable', 'fix_no_project', 'fix_failed', 'fix_chat_unavailable', 'fix_agent_failed']) {
     assert.ok(ERROR_CODES.includes(c), c);
   }
 });
