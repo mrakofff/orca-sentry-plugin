@@ -1,5 +1,6 @@
 // Sentry connections: metadata in storage `connections.v1`, the token only in orca.secrets `token:<id>` (guardrail 2).
 import { createHash, randomUUID } from 'node:crypto';
+import { DEFAULT_FIX_PROMPT, MAX_PROMPT } from '../panel/core/fix-prompt.js';
 import { SentryError } from './errors.mjs';
 import { LINKS_PREFIX } from './links.mjs';
 import { MERGED_PREFIX } from './merge-watch.mjs';
@@ -69,13 +70,21 @@ export function tokenKindOf(token, user) {
   return user ? 'user' : 'integration';
 }
 
-// From storage we take only known fields: { id, name, url, org } and the scopes check result.
+// Only overrides are persisted. Clearing or restoring the template opts back into future built-in defaults.
+function promptFields(value) {
+  return typeof value === 'string' && value.length <= MAX_PROMPT && value.trim() && value !== DEFAULT_FIX_PROMPT
+    ? { fixPromptTemplate: value }
+    : {};
+}
+
+// From storage we take only known fields, including the optional per-connection prompt.
 function sanitize(value) {
   const connections = (Array.isArray(value?.connections) ? value.connections : []).filter(isConn).map((c) => ({
     id: c.id,
     name: typeof c.name === 'string' ? c.name : c.org,
     url: c.url,
     org: c.org,
+    ...promptFields(c.fixPromptTemplate),
     ...scopeFields(c),
   }));
   const activeId = connections.some((c) => c.id === value?.activeId) ? value.activeId : null;
@@ -158,6 +167,14 @@ export function createConnections(orca) {
       const url = normalizeUrl(input.url ?? existing?.url);
       const org = normalizeOrg(input.org ?? existing?.org);
       const name = String(input.name ?? '').trim() || existing?.name || `${org} · ${new URL(url).host}`;
+      const fixPromptTemplate =
+        input.fixPromptTemplate === undefined ? existing?.fixPromptTemplate : input.fixPromptTemplate;
+      if (fixPromptTemplate !== undefined && typeof fixPromptTemplate !== 'string') {
+        throw new SentryError('Expected a prompt template string', { errorCode: 'invalid_params' });
+      }
+      if (fixPromptTemplate?.length > MAX_PROMPT) {
+        throw new SentryError('The prompt template exceeds 8000 characters', { errorCode: 'fix_prompt_too_long' });
+      }
       const token = typeof input.token === 'string' ? input.token.trim() : '';
       if (!existing && !token) {
         throw new SentryError('Enter the Sentry token', { errorCode: 'invalid_token' });
@@ -171,7 +188,7 @@ export function createConnections(orca) {
       const effective = token || (existing && (await getToken(id)));
       const checked = effective ? checks.get(checkKey(url, effective)) : null;
       const kept = !token && existing?.url === url ? scopeFields(existing) : {};
-      const conn = { id, name, url, org, ...(checked || kept) };
+      const conn = { id, name, url, org, fixPromptTemplate, ...(checked || kept) };
       const next = existing
         ? { ...state, connections: state.connections.map((c) => (c.id === id ? conn : c)) }
         : { connections: [...state.connections, conn], activeId: state.activeId ?? id };
@@ -283,7 +300,7 @@ export function createConnections(orca) {
       }
     });
 
-  /** For issues.* handlers: input.connectionId ?? activeId → { id, name, url, org, token }. */
+  /** Resolve the requested or active connection, including its token for worker use only. */
   async function resolveConnection(input = {}) {
     const state = await load();
     const id = input?.connectionId ?? state.activeId;

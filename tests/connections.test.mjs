@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
+import { DEFAULT_FIX_PROMPT, MAX_PROMPT } from '../panel/core/fix-prompt.js';
 import { ORG_TOKEN_WARNING, STORAGE_KEY, normalizeUrl } from '../worker/connections.mjs';
 import activate, { deactivate } from '../worker/main.mjs';
 import { EVENTS, REQUESTS } from '../worker/protocol.mjs';
@@ -230,6 +231,48 @@ test('connections.test: org token sntrys_ is accepted by save, test warns', asyn
 });
 
 const stored = (f, id) => f.store.get(STORAGE_KEY).connections.find((c) => c.id === id);
+
+test('fix templates belong to one connection and survive checks, token changes and partial edits', async () => {
+  const f = fakeOrca();
+  const save = (input) => f.call(REQUESTS.connectionsSave, input);
+  const base = { url: sentry.url, org: 'acme', token: TOKEN };
+  const web = '  Fix {{shortId}}\nSee {{permalink}}  ';
+  const { id } = await save({ ...base, name: 'Web', fixPromptTemplate: web });
+  const other = await save({ ...base, name: 'Mobile', fixPromptTemplate: 'Mobile only' });
+  await f.call(REQUESTS.connectionsSetActive, { id: other.id });
+  await f.call(REQUESTS.connectionsTest, { id });
+  await save({ id, name: 'Renamed' });
+  const { connections } = await save({ id, token: TOKEN2 });
+  assert.deepEqual(
+    connections.map((c) => c.fixPromptTemplate),
+    [web, 'Mobile only'],
+  );
+  assert.equal(stored(f, id).fixPromptTemplate, web);
+  await save({ id, fixPromptTemplate: '  \n' });
+  await save({ id: other.id, fixPromptTemplate: DEFAULT_FIX_PROMPT });
+  assert.ok((await f.call(REQUESTS.connectionsList)).connections.every((c) => !('fixPromptTemplate' in c)));
+  assert.equal(f.secrets.get(`token:${id}`), TOKEN2);
+  assert.deepEqual(f.leaks(), []);
+});
+
+test('invalid fix templates are rejected before replacing the token or saved prompt', async () => {
+  const f = fakeOrca();
+  const template = 'x'.repeat(MAX_PROMPT);
+  const { id } = await f.call(REQUESTS.connectionsSave, {
+    url: sentry.url,
+    org: 'acme',
+    token: TOKEN,
+    fixPromptTemplate: template,
+  });
+  for (const [fixPromptTemplate, errorCode] of [
+    [{}, 'invalid_params'],
+    [`${template}!`, 'fix_prompt_too_long'],
+  ]) {
+    await assert.rejects(f.call(REQUESTS.connectionsSave, { id, token: TOKEN2, fixPromptTemplate }), { errorCode });
+  }
+  assert.equal(stored(f, id).fixPromptTemplate, template);
+  assert.equal(f.secrets.get(`token:${id}`), TOKEN);
+});
 
 test('connections.test { id }: scopes/tokenKind/checkedAt in storage and list; a token change resets them', async () => {
   const f = fakeOrca();

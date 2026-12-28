@@ -5,6 +5,7 @@ import { connectQueryDevtools } from '../kit/panel/devtools.js';
 import { createLogger } from '../kit/panel/logger.js';
 import { createQueryKit } from '../kit/panel/query.js';
 import { createStore } from '../kit/panel/store.js';
+import { DEFAULT_FIX_PROMPT } from '../panel/core/fix-prompt.js';
 import { REQUESTS } from '../worker/protocol.mjs';
 import { installFakePage } from './helpers/fake-page.mjs';
 
@@ -470,6 +471,9 @@ test('connection dialog through the form: "Test" and "Save" send the token from 
   const form = overlay.children[0];
   const inputs = findAll(form, (n) => n.tag === 'input');
   assert.equal(inputs.length, 4, 'name, url, org, token');
+  const [template] = findAll(form, (n) => n.tag === 'textarea');
+  assert.equal(template.text, DEFAULT_FIX_PROMPT);
+  template.value = 'Check {{shortId}} at {{permalink}}';
   assert.equal(inputs[3].attrs.type, 'password', 'the token is a password field');
   inputs[0].value = 'Prod';
   inputs[1].value = 'https://sentry.example';
@@ -503,11 +507,54 @@ test('connection dialog through the form: "Test" and "Save" send the token from 
   saveFails = false;
   form.emit('submit', { preventDefault() {} });
   await edited;
+  assert.equal(callsOf(calls, REQ.connectionsSave).at(-1)[1].fixPromptTemplate, template.value);
   assert.equal(doc.body.querySelectorAll('.overlay').length, 0, 'the dialog is closed');
   assert.equal(toasts.at(-1)[0], 'toast.connectionAdded');
   assert.equal(ctx.router.current.name, 'issues', 'the first connection — straight to the list');
   assert.deepEqual(renders, ['issues']);
   assertNoToken(env, 'after saving');
+  main.clear();
+});
+
+test('edit connection restores its own template, with reset and cancel isolated until Save', async () => {
+  const { ctx, calls } = setup({ [REQ.connectionsSave]: () => LIST });
+  const { screen, main } = await mountScreen(ctx);
+  const row = conn('c2', { fixPromptTemplate: 'Custom <tag>\n{{shortId}}' });
+  const open = () => {
+    const done = screen.edit(row);
+    const form = doc.body.querySelector('.overlay').children[0];
+    const [template] = findAll(form, (n) => n.tag === 'textarea');
+    assert.equal(template.text, row.fixPromptTemplate);
+    const inputs = findAll(form, (n) => n.tag === 'input');
+    for (const input of inputs) {
+      input.value = input.attrs.value ?? '';
+    }
+    return { done, form, template };
+  };
+  const canceled = open();
+  canceled.template.value = 'discard this';
+  findAll(canceled.form, (n) => n.tag === 'button' && n.text === 'common.cancel')[0].emit('click');
+  await canceled.done;
+  assert.deepEqual(callsOf(calls, REQ.connectionsSave), []);
+  const { done, form, template } = open();
+  const reset = form.querySelector('.field-reset');
+  assert.equal(reset.attrs.type, 'button');
+  let selection;
+  template.setSelectionRange = (...range) => {
+    selection = range;
+  };
+  template.scrollTop = 80;
+  reset.emit('click');
+  assert.equal(template.value, DEFAULT_FIX_PROMPT);
+  assert.deepEqual(selection, [0, 0]);
+  assert.equal(template.scrollTop, 0);
+  assert.deepEqual(callsOf(calls, REQ.connectionsSave), []);
+  form.emit('submit', { preventDefault() {} });
+  await done;
+  const saved = callsOf(calls, REQ.connectionsSave)[0][1];
+  assert.equal(saved.id, row.id);
+  assert.equal(saved.fixPromptTemplate, DEFAULT_FIX_PROMPT);
+  assert.equal(saved.token, undefined);
   main.clear();
 });
 

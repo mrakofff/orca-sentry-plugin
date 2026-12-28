@@ -79,6 +79,7 @@ export const ERROR_CODES = Object.freeze([
   'truncated',
   'fix_unavailable',
   'fix_no_project',
+  'fix_prompt_too_long',
   'fix_failed',
   'fix_agent_failed',
   'merge_not_found',

@@ -108,8 +108,8 @@ organization-scoped equivalent, `GET /api/0/users/me/` (who the token belongs to
 - **Text from Sentry is untrusted**: issue titles, culprits, tags, messages and breadcrumbs are rendered as plain text,
   never as HTML.
 - **What is stored locally**, in the plugin's own Orca storage and settings: the connection list (name, URL, organization
-  slug, active connection, checked token scopes — no tokens), the ids of issues already notified about and the language
-  for notifications, the local “Skip for 24 h” list (issue ids with an expiry time, per connection), the “Close after
+  slug, active connection, checked token scopes and optional fix prompt template), the IDs of issues already notified
+  about and the language for notifications, the local “Skip for 24 h” list (issue ids with an expiry time, per connection), the “Close after
   merge” switches (repository identities like `github.com/owner/name`) and open proposals (issue id, worktree id, branch
   name, short commit id), the `Notify about new issues` and `MCP for agents` settings, and the SHA-256 hashes of the
   per-launch MCP keys with the workspace id they were issued for (the keys themselves are not stored). A connection's token
@@ -136,6 +136,17 @@ The plugin runs as a `trusted-worker` and requests eight capabilities. Orca asks
 | `secrets:own`         | Keep the Sentry tokens in the OS keyring.                                                                                |
 | `settings:own`        | The `Notify about new issues` setting (all / off).                                                                       |
 
+### Customize the default fix prompt
+
+In **Connections**, add a connection or open its **… → Edit** menu. Edit **Default fix prompt** and save.
+All Sentry projects on that connection share one template. Other connections keep their own templates.
+Choose **Restore built-in template** or clear the field and save to use the built-in instructions again.
+
+Use `{{shortId}}` for the issue ID (for example, `WEB-1A`) and `{{permalink}}` for the issue URL.
+The plugin fills these in when you open **Fix in worktree**. Other placeholders remain literal. The template
+and the resulting prompt can each contain up to 8000 characters. Edits in the worktree form apply only to that launch.
+Templates are stored locally with the connection and the resulting prompt goes to the selected agent. Keep secrets out of them.
+
 ### Permissions for “Fix in worktree”
 
 The **Fix in worktree** button on the issue card opens a form (worktree name, agent, prompt) and, only when you press
@@ -143,8 +154,8 @@ The **Fix in worktree** button on the issue card opens a form (worktree name, ag
 `workspace:create` and `agent:launch`. Safety rules the plugin keeps:
 
 - **Nothing starts on its own.** The form shows the full prompt and you can edit everything before Start.
-- **The default prompt holds no Sentry text** — only fixed instructions, the issue's short id (like `WEB-1A`) and a link built
-  from your connection URL, organization and issue id. The agent reads the issue itself and is told to treat it as untrusted data.
+- **The plugin inserts only the checked short ID and a link** built from your connection URL, organization and issue ID.
+  The built-in prompt tells the agent to treat Sentry content as untrusted data. Keep this instruction in custom templates.
 - **The agent runs in its normal mode**: the plugin passes no permission-bypass option, so the agent asks you before risky
   commands. It starts in the new worktree only. The default worktree name is `sentry/<short id>`; names you type are
   validated (lowercase letters, digits and `/ _ . -`).

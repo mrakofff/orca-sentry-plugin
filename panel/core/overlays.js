@@ -50,7 +50,7 @@ const isTopOverlay = (o) => {
 
 /**
  * fields: [{ key, label, value, placeholder, hint, rows (textarea), type: 'text'|'password'|'textarea'|'select'|'check', options: [[value, label]],
- * onInput(value, status) }] -> values or null. actions: [{ label, run(values, status) }] are extra buttons on the left;
+ * reset?: { label, value }, onInput(value, status) }] -> values or null. actions: [{ label, run(values, status) }] are extra buttons on the left;
  * enterSubmits: false — Enter in an input/select does not submit. submit(values, status) is async: if it throws, the error goes to the status block and the dialog stays open; otherwise its result.
  */
 export function dialog({
@@ -169,7 +169,7 @@ export function dialog({
             f.options.map(([v, l]) => h('option', { value: v, selected: v === f.value }, l)),
           );
         } else if (f.type === 'textarea') {
-          el = h('textarea', { placeholder: f.placeholder || '', rows: f.rows }, f.value || '');
+          el = h('textarea', { placeholder: f.placeholder || '', rows: f.rows, 'aria-label': f.label }, f.value || '');
         } else {
           el = h('input', {
             type: f.type === 'password' ? 'password' : 'text',
@@ -179,8 +179,32 @@ export function dialog({
             autocomplete: 'off',
           });
         }
+        const label = h('label', null, f.label);
+        const reset =
+          f.reset &&
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'field-reset',
+              onClick: () => {
+                el.value = f.reset.value;
+                el.focus();
+                el.setSelectionRange?.(0, 0);
+                el.scrollTop = 0;
+                f.onInput?.(el.value, status);
+              },
+            },
+            f.reset.label,
+          );
         form.append(
-          h('div', { class: 'field' }, h('label', null, f.label), el, f.hint && h('div', { class: 'hint' }, f.hint)),
+          h(
+            'div',
+            { class: 'field' },
+            reset ? h('div', { class: 'field-head' }, label, reset) : label,
+            el,
+            f.hint && h('div', { class: 'hint' }, f.hint),
+          ),
         );
       }
       if (f.onInput) {
